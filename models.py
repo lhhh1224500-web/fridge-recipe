@@ -1,0 +1,121 @@
+import json
+
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, Text, Boolean, Date
+from sqlalchemy.orm import relationship
+
+from database import Base
+
+
+class Ingredient(Base):
+    """재료 마스터 테이블. 예: 대파, 계란, 돼지고기"""
+    __tablename__ = "ingredients"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), unique=True, nullable=False, index=True)
+    # 보유 재료 목록에서 묶어 보여줄 분류 (채소, 고기 ...). 비어 있으면 아직 분류 전.
+    category = Column(String(30), nullable=True, index=True)
+    # True면 '항상 집에 있는 기본 양념' (소금, 간장 ...) -> 레시피 추천에서 부족한 재료로 세지 않음
+    is_staple = Column(Boolean, nullable=False, default=False, server_default="0")
+
+    recipe_links = relationship("RecipeIngredient", back_populates="ingredient")
+
+
+class IngredientAlias(Base):
+    """AI가 판단해서 저장한 별칭. 예: '달걀' -> 계란 재료. 같은 이름이 또 들어오면 AI 없이 바로 처리."""
+    __tablename__ = "ingredient_aliases"
+
+    id = Column(Integer, primary_key=True, index=True)
+    alias = Column(String(100), unique=True, nullable=False, index=True)
+    ingredient_id = Column(Integer, ForeignKey("ingredients.id"), nullable=False)
+
+    ingredient = relationship("Ingredient")
+
+
+class Recipe(Base):
+    """레시피 기본 정보 테이블"""
+    __tablename__ = "recipes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(200), nullable=False, index=True)
+    cuisine = Column(String(50), nullable=True, index=True)
+    instructions = Column(Text, nullable=True)  # 조리법 전체를 하나의 텍스트로 (예전 방식, 폴백용)
+    # 단계별 목록(JSON 문자열)을 저장: [{"step_number":1,"text":"...","image_url":"..."}, ...]
+    # 사진이 있는 단계는 image_url이 채워지고, 없으면 null.
+    steps_json = Column(Text, nullable=True)
+    cook_time_minutes = Column(Integer, nullable=True)
+    servings = Column(Integer, nullable=True)
+    image_url = Column(String(500), nullable=True)
+    source = Column(String(100), nullable=True)
+    # 인터넷에서 찾아온 레시피면 참고한 페이지 주소 (첫 번째 참고 글, 예전 방식)
+    source_url = Column(String(500), nullable=True)
+    # 인터넷에서 찾아온 레시피가 참고한 글 목록(JSON 문자열): [{"url": "...", "title": "..."}, ...]
+    # 서버가 페이지를 직접 열어서 제목에 요리 이름이 있는지 확인한 것만 저장됨
+    source_links_json = Column(Text, nullable=True)
+
+    # 1인분 기준 영양 정보
+    calories = Column(Float, nullable=True)
+    carbs_g = Column(Float, nullable=True)
+    protein_g = Column(Float, nullable=True)
+    fat_g = Column(Float, nullable=True)
+    sodium_mg = Column(Float, nullable=True)
+    nutrition_estimated = Column(Boolean, default=False)  # True면 AI 추정치
+
+    ingredient_links = relationship(
+        "RecipeIngredient", back_populates="recipe", cascade="all, delete-orphan"
+    )
+
+    @property
+    def ingredients(self):
+        """schemas.RecipeOut의 'ingredients' 필드와 이름을 맞추기 위한 프로퍼티."""
+        return self.ingredient_links
+
+    @property
+    def source_links(self):
+        """source_links_json(문자열) -> 리스트. 없으면 빈 리스트."""
+        if not self.source_links_json:
+            return []
+        try:
+            return json.loads(self.source_links_json)
+        except (json.JSONDecodeError, TypeError):
+            return []
+
+    @property
+    def steps(self):
+        """
+        steps_json(문자열)을 파이썬 리스트로 파싱해서 돌려줌.
+        저장된 값이 없으면 빈 리스트.
+        """
+        if not self.steps_json:
+            return []
+        try:
+            return json.loads(self.steps_json)
+        except (json.JSONDecodeError, TypeError):
+            return []
+
+
+class RecipeIngredient(Base):
+    """레시피와 재료를 이어주는 매핑 테이블."""
+    __tablename__ = "recipe_ingredients"
+
+    id = Column(Integer, primary_key=True, index=True)
+    recipe_id = Column(Integer, ForeignKey("recipes.id"), nullable=False)
+    ingredient_id = Column(Integer, ForeignKey("ingredients.id"), nullable=False)
+    amount = Column(Float, nullable=True)
+    unit = Column(String(30), nullable=True)
+
+    recipe = relationship("Recipe", back_populates="ingredient_links")
+    ingredient = relationship("Ingredient", back_populates="recipe_links")
+
+
+class PantryItem(Base):
+    """사용자가 '지금 집에 있다'고 등록한 재료 (내 냉장고 재고)"""
+    __tablename__ = "pantry_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ingredient_id = Column(Integer, ForeignKey("ingredients.id"), nullable=False)
+    quantity = Column(Float, nullable=True)
+    unit = Column(String(30), nullable=True)
+    added_on = Column(Date, nullable=True)    # 처음 냉장고에 넣은 날
+    expires_on = Column(Date, nullable=True)  # 유통기한 (직접 안 넣으면 카테고리별 기본값)
+
+    ingredient = relationship("Ingredient")

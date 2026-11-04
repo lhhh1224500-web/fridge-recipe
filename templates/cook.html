@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% block title %}{{ recipe.name }} - 만드는 법{% endblock %}
+{% block content %}
+<div class="cook-page">
+    <a href="/recipes-page" class="back-link">← 목록으로</a>
+
+    <div class="cook-tabs">
+        <a href="/cook/{{ recipe.id }}" class="cook-tab active">🍳 레시피</a>
+        <a href="/cook/{{ recipe.id }}/nutrition" class="cook-tab">📊 영양정보</a>
+    </div>
+
+    {% if recipe.image_url %}
+    <img src="{{ recipe.image_url }}" class="cook-image" alt="{{ recipe.name }}">
+    {% endif %}
+
+    <h1 class="cook-title">{{ recipe.name }}</h1>
+    {% if recipe.cuisine %}<span class="cook-cuisine">{{ recipe.cuisine }}</span>{% endif %}
+
+    <!-- 몇 인분 만들지 고르기 (레시피의 원래 인분을 알 때만 보여줌) -->
+    {% if recipe.servings and recipe.servings > 0 %}
+    <div class="servings-box" id="servings-box" data-base="{{ recipe.servings }}" data-recipe="{{ recipe.id }}">
+        <div class="servings-text">
+            <strong>몇 인분 만들까요?</strong>
+            <small>원래 {{ recipe.servings }}인분 레시피예요</small>
+        </div>
+        <div class="servings-stepper">
+            <button type="button" class="qty-btn" data-servings-step="-1" aria-label="1인분 줄이기">−</button>
+            <span class="servings-value"><b id="servings-value">1</b>인분</span>
+            <button type="button" class="qty-btn" data-servings-step="1" aria-label="1인분 늘리기">+</button>
+        </div>
+    </div>
+    {% endif %}
+
+    <h2 class="cook-section-title">재료</h2>
+    <ul class="cook-ingredients">
+        {% for link in recipe.ingredients %}
+        <li data-amount="{{ link.amount if link.amount else '' }}" data-unit="{{ link.unit or '' }}">
+            {{ link.ingredient.name }}
+            <span class="ing-amount">{% if link.amount %}{{ '%g'|format(link.amount) }}{% endif %}{% if link.unit %}{{ link.unit }}{% endif %}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% if recipe.servings and recipe.servings > 0 %}
+    <p class="hint servings-note">재료 양은 고른 인분에 맞춰 바뀌어요. 아래 조리 순서 글에 적힌 양은 원래 레시피 기준이에요.</p>
+    {% endif %}
+
+    <h2 class="cook-section-title">만드는 법</h2>
+    {% if recipe.steps %}
+    <div class="cook-steps">
+        {% for step in recipe.steps %}
+        <div class="cook-step">
+            <div class="cook-step-number">{{ step.step_number }}</div>
+            <div class="cook-step-body">
+                {% if step.image_url %}
+                <img src="{{ step.image_url }}" class="cook-step-image" alt="{{ step.step_number }}단계">
+                {% endif %}
+                <p class="cook-step-text">{{ step.text }}</p>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% elif recipe.instructions %}
+    <div class="cook-instructions">{{ recipe.instructions }}</div>
+    {% else %}
+    <p class="hint">등록된 조리 순서가 없어요.</p>
+    {% endif %}
+
+    <button id="complete-btn" class="complete-btn">✅ 요리 완성!</button>
+    <p id="complete-msg" class="complete-msg"></p>
+</div>
+
+<script>
+// ---------------- 인분 조절 ----------------
+// 기본은 1인분. 고른 인분은 레시피마다 브라우저에 기억해 둠.
+const servingsBox = document.getElementById("servings-box");
+let currentServings = null; // 인분 정보가 없는 레시피면 null (레시피 양 그대로)
+
+// 2.5 -> "2.5", 200 -> "200", 0.333 -> "0.33" 처럼 보기 좋게
+function formatAmount(n) {
+    if (n >= 10) return String(Math.round(n));
+    return String(Math.round(n * 100) / 100);
+}
+
+if (servingsBox) {
+    const base = Number(servingsBox.dataset.base);
+    const storageKey = "servings:" + servingsBox.dataset.recipe;
+    const valueEl = document.getElementById("servings-value");
+    const items = document.querySelectorAll(".cook-ingredients li");
+
+    function applyServings(n) {
+        currentServings = Math.min(Math.max(1, n), 20); // 1~20인분
+        valueEl.textContent = currentServings;
+        const factor = currentServings / base;
+
+        items.forEach((li) => {
+            const amount = li.dataset.amount;
+            if (!amount) return; // "약간" 처럼 분량이 없는 재료는 그대로
+            li.querySelector(".ing-amount").textContent =
+                formatAmount(Number(amount) * factor) + (li.dataset.unit || "");
+        });
+
+        try {
+            localStorage.setItem(storageKey, String(currentServings));
+        } catch (err) {
+            // 저장이 안 되는 환경이면 기억만 못 함
+        }
+    }
+
+    let saved = null;
+    try {
+        saved = Number(localStorage.getItem(storageKey));
+    } catch (err) {}
+    applyServings(saved > 0 ? saved : 1);
+
+    servingsBox.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-servings-step]");
+        if (!btn) return;
+        applyServings(currentServings + Number(btn.dataset.servingsStep));
+    });
+}
+
+// ---------------- 요리 완성 ----------------
+document.getElementById("complete-btn").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const msg = document.getElementById("complete-msg");
+
+    const servingsText = currentServings ? `${currentServings}인분 만큼 ` : "사용한 만큼 ";
+    if (!confirm(`요리를 완성했나요?\n${servingsText}내 냉장고 재료가 줄어들어요.`)) return;
+
+    btn.disabled = true;
+    msg.textContent = "처리 중...";
+
+    // 1단계: 서버에 완성 요청 (여기서 실패하면 버튼을 다시 활성화)
+    let data;
+    try {
+        const url = "/recipes/{{ recipe.id }}/complete" + (currentServings ? `?servings=${currentServings}` : "");
+        const res = await fetch(url, { method: "POST" });
+        if (!res.ok) {
+            msg.textContent = "처리에 실패했어요. (" + res.status + ")";
+            btn.disabled = false;
+            return;
+        }
+        data = await res.json();
+    } catch (err) {
+        console.error(err);
+        msg.textContent = "오류: " + err.message;
+        btn.disabled = false;
+        return;
+    }
+
+    // 2단계: 서버 처리는 성공했으니, 아래는 무슨 일이 있어도 실행
+    try {
+        localStorage.removeItem("confirmedRecipeId");
+    } catch (err) {
+        console.error(err);
+    }
+
+    const removed = (data && data.removed_ingredients) || [];
+    const reduced = (data && data.reduced_ingredients) || [];
+    const skipped = (data && data.skipped_ingredients) || [];
+
+    const lines = [currentServings ? `완성! (${currentServings}인분)` : "완성!"];
+    reduced.forEach((r) => {
+        lines.push(`${r.name} ${r.used}${r.unit} 사용 → ${r.remaining}${r.unit} 남음`);
+    });
+    if (removed.length) {
+        lines.push(`${removed.join(", ")}은(는) 다 써서 냉장고에서 뺐어요.`);
+    }
+    if (skipped.length) {
+        lines.push(`${skipped.join(", ")}은(는) 단위가 달라서 수량을 못 줄였어요. 냉장고에서 직접 확인해 주세요.`);
+    }
+    if (lines.length === 1) {
+        lines.push("냉장고에서 줄일 재료는 없었어요.");
+    }
+
+    msg.style.whiteSpace = "pre-line";
+    msg.textContent = lines.join("\n");
+
+    // 내 요리 탭으로 이동 -> 확정한 레시피가 없으니 '레시피 찾으러 가기' 화면이 나옴
+    setTimeout(() => { location.href = "/my-recipe"; }, 3500);
+});
+</script>
+{% endblock %}

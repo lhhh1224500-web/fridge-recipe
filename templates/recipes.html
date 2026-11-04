@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}레시피 찾기{% endblock %}
+{% block content %}
+<h1>레시피 찾기</h1>
+
+<section class="card">
+    <div class="rc-head">
+        <h2>💬 AI에게 물어보기</h2>
+        <button type="button" id="rc-clear" class="rc-clear">대화 지우기</button>
+    </div>
+    <p class="hint">예: "채소 안 들어간 요리 찾아줘", "부대찌개 레시피 알려줘"</p>
+    <div id="rc-log" class="rc-log"></div>
+    <form id="rc-form">
+        <input type="text" id="rc-input" placeholder="어떤 요리를 찾고 있나요?" autocomplete="off">
+        <button type="submit" id="rc-send">전송</button>
+    </form>
+</section>
+
+<section class="card">
+    <h2>레시피 이름으로 검색</h2>
+    <p class="hint">저장된 레시피에 없으면 다른 곳에서 찾아서 저장해 드려요.</p>
+    <form id="search-form">
+        <input type="text" id="search-input" placeholder="예: 김치찌개" autocomplete="off">
+        <button type="submit">검색</button>
+    </form>
+    <div id="search-results"></div>
+</section>
+
+<section class="card">
+    <h2>내 냉장고 재료로 추천받기</h2>
+    <button id="recommend-btn">추천받기</button>
+    <div id="recommend-results"></div>
+</section>
+
+<div id="recipe-modal" class="modal-overlay hidden">
+    <div class="modal-box">
+        <button class="modal-close" onclick="closeRecipeModal()">×</button>
+        <div id="modal-body">불러오는 중...</div>
+    </div>
+</div>
+
+<script src="/static/recipes.js?v=9"></script>
+{% endblock %}

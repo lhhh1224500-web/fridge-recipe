@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}{{ recipe.name }} - 영양정보{% endblock %}
+{% block content %}
+<div class="cook-page">
+    <a href="/recipes-page" class="back-link">← 목록으로</a>
+
+    <div class="cook-tabs">
+        <a href="/cook/{{ recipe.id }}" class="cook-tab">🍳 레시피</a>
+        <a href="/cook/{{ recipe.id }}/nutrition" class="cook-tab active">📊 영양정보</a>
+    </div>
+
+    <h1 class="cook-title">{{ recipe.name }}</h1>
+    {% if recipe.cuisine %}<span class="cook-cuisine">{{ recipe.cuisine }}</span>{% endif %}
+
+    {% if recipe.calories is not none %}
+    <!-- 몇 인분 기준으로 볼지 고르기 (레시피 화면에서 고른 인분과 같이 움직임) -->
+    <div class="servings-box" id="servings-box" data-recipe="{{ recipe.id }}">
+        <div class="servings-text">
+            <strong>몇 인분 기준으로 볼까요?</strong>
+            <small>1인분 기준 값에 인분 수를 곱해서 보여줘요</small>
+        </div>
+        <div class="servings-stepper">
+            <button type="button" class="qty-btn" data-servings-step="-1" aria-label="1인분 줄이기">−</button>
+            <span class="servings-value"><b id="servings-value">1</b>인분</span>
+            <button type="button" class="qty-btn" data-servings-step="1" aria-label="1인분 늘리기">+</button>
+        </div>
+    </div>
+
+    <p class="hint"><span id="nutri-basis">1인분</span> 기준</p>
+
+    <!-- data-per-serving: DB에 저장된 1인분 기준 값 / data-digits: 보여줄 소수점 자리 수 -->
+    <div class="nutri-calories">
+        <span class="nutri-calories-num" data-per-serving="{{ recipe.calories }}" data-digits="0">{{ recipe.calories | round | int }}</span> kcal
+    </div>
+
+    <div class="nutri-grid">
+        <div class="nutri-box">
+            <div class="nutri-label">탄수화물</div>
+            <div class="nutri-value">{% if recipe.carbs_g is not none %}<span data-per-serving="{{ recipe.carbs_g }}" data-digits="1">{{ recipe.carbs_g | round(1) }}</span>g{% else %}-{% endif %}</div>
+        </div>
+        <div class="nutri-box">
+            <div class="nutri-label">단백질</div>
+            <div class="nutri-value">{% if recipe.protein_g is not none %}<span data-per-serving="{{ recipe.protein_g }}" data-digits="1">{{ recipe.protein_g | round(1) }}</span>g{% else %}-{% endif %}</div>
+        </div>
+        <div class="nutri-box">
+            <div class="nutri-label">지방</div>
+            <div class="nutri-value">{% if recipe.fat_g is not none %}<span data-per-serving="{{ recipe.fat_g }}" data-digits="1">{{ recipe.fat_g | round(1) }}</span>g{% else %}-{% endif %}</div>
+        </div>
+        <div class="nutri-box">
+            <div class="nutri-label">나트륨</div>
+            <div class="nutri-value">{% if recipe.sodium_mg is not none %}<span data-per-serving="{{ recipe.sodium_mg }}" data-digits="0">{{ recipe.sodium_mg | round | int }}</span>mg{% else %}-{% endif %}</div>
+        </div>
+    </div>
+
+    <p class="hint" id="per-serving-note" hidden></p>
+
+    {% if recipe.nutrition_estimated %}
+    <p class="hint">⚠️ 재료를 바탕으로 AI가 추정한 대략적인 값이에요. 실제와 다를 수 있어요.</p>
+    {% else %}
+    <p class="hint">출처: {{ recipe.source or '정보 없음' }}</p>
+    {% endif %}
+    {% else %}
+    <p class="hint">이 레시피는 아직 영양 정보가 없어요.</p>
+    {% endif %}
+</div>
+
+<script>
+// ---------------- 인분에 따라 영양 정보 바꾸기 ----------------
+// DB에는 1인분 기준 값이 저장돼 있음 -> 고른 인분 수를 곱해서 보여줌
+// 고른 인분은 레시피 화면과 같은 곳(servings:레시피번호)에 저장 -> 두 화면이 같이 움직임
+(function () {
+    const box = document.getElementById("servings-box");
+    if (!box) return; // 영양 정보가 없는 레시피
+
+    const storageKey = "servings:" + box.dataset.recipe;
+    const valueEl = document.getElementById("servings-value");
+    const basisEl = document.getElementById("nutri-basis");
+    const noteEl = document.getElementById("per-serving-note");
+    const kcalEl = document.querySelector(".nutri-calories-num");
+    const fields = document.querySelectorAll("[data-per-serving]");
+    let current = 1;
+
+    // 1234.5 -> "1,234.5", 소수점은 digits 자리까지
+    function format(n, digits) {
+        return n.toLocaleString("ko-KR", { minimumFractionDigits: 0, maximumFractionDigits: digits });
+    }
+
+    function apply(n) {
+        current = Math.min(Math.max(1, n), 20); // 1~20인분 (레시피 화면과 같은 범위)
+        valueEl.textContent = current;
+        basisEl.textContent = current + "인분";
+
+        fields.forEach((el) => {
+            const perServing = Number(el.dataset.perServing);
+            el.textContent = format(perServing * current, Number(el.dataset.digits));
+        });
+
+        // 2인분 이상이면 1인분 칼로리도 같이 알려줌
+        if (current > 1) {
+            noteEl.textContent = "1인분은 " + format(Number(kcalEl.dataset.perServing), 0) + " kcal예요.";
+            noteEl.hidden = false;
+        } else {
+            noteEl.hidden = true;
+        }
+
+        try {
+            localStorage.setItem(storageKey, String(current));
+        } catch (err) {
+            // 저장이 안 되는 환경이면 기억만 못 함
+        }
+    }
+
+    let saved = null;
+    try {
+        saved = Number(localStorage.getItem(storageKey));
+    } catch (err) {}
+    apply(saved > 0 ? saved : 1);
+
+    box.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-servings-step]");
+        if (!btn) return;
+        apply(current + Number(btn.dataset.servingsStep));
+    });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,416 @@
+{% extends "base.html" %}
+{% block title %}내 냉장고{% endblock %}
+{% block content %}
+<h1>내 냉장고</h1>
+
+<section class="card">
+    <h2>채팅으로 재료 추가</h2>
+    <p class="hint">예: "계란 3개랑 대파 있어" 라고 입력해보세요.</p>
+    <form id="chat-form">
+        <input type="text" id="chat-input" placeholder="가지고 있는 재료를 말해주세요" autocomplete="off">
+        <button type="submit">전송</button>
+    </form>
+
+    <label for="photo-input" class="photo-label">📷 사진으로 재료 인식</label>
+    <input type="file" id="photo-input" accept="image/*" capture="environment" class="photo-input">
+
+    <div id="chat-reply" class="reply"></div>
+
+    <!-- 사진 인식 결과 확인: 저장 전에 고치고 고를 수 있음 -->
+    <div id="photo-confirm" class="photo-confirm" hidden>
+        <p class="photo-confirm-title">📷 사진에서 찾은 재료예요. 맞나요?</p>
+        <p class="hint">이름이나 수량이 틀리면 고치고, 아닌 재료는 체크를 풀어 주세요.</p>
+        <ul id="photo-confirm-list" class="photo-confirm-list"></ul>
+        <button type="button" id="photo-confirm-add" class="photo-confirm-add">+ 재료 추가</button>
+        <div class="photo-confirm-actions">
+            <button type="button" id="photo-confirm-cancel" class="photo-confirm-cancel">취소</button>
+            <button type="button" id="photo-confirm-save">선택한 재료 저장</button>
+        </div>
+    </div>
+</section>
+
+<section class="card">
+    <h2>직접 재료 추가</h2>
+    <form id="manual-form">
+        <label class="field">
+            <span>재료 이름</span>
+            <input type="text" id="manual-name" placeholder="예: 대파" required>
+        </label>
+        <label class="field">
+            <span>수량 <small>(비우면 '수량 모름')</small></span>
+            <input type="text" id="manual-qty" placeholder="예: 3개, 200g, 500ml" autocomplete="off">
+        </label>
+        <label class="field">
+            <span>유통기한 <small>(비우면 자동)</small></span>
+            <input type="date" id="manual-expiry">
+        </label>
+        <button type="submit">추가</button>
+    </form>
+</section>
+
+<section class="card pantry-card">
+    <button type="button" id="pantry-open" class="pantry-toggle" aria-haspopup="dialog">
+        <span class="pantry-toggle-title">🧺 보유 재료 목록</span>
+        <span class="pantry-toggle-meta">
+            {% if soon_total %}<span class="soon-badge">⏰ 임박 {{ soon_total }}</span>{% endif %}
+            <span class="pantry-total">{{ pantry_items|length }}종</span>
+            <span class="pantry-toggle-arrow" aria-hidden="true">›</span>
+        </span>
+    </button>
+</section>
+
+<a class="cta" href="/recipes-page">보유 재료로 레시피 추천받기 →</a>
+
+<!-- ================= 보유 재료 창 ================= -->
+<div id="pantry-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pantry-modal-title">
+    <div class="modal-box pantry-modal-box">
+        <div class="pantry-modal-header">
+            <button type="button" id="pantry-back" class="pantry-back">← 뒤로</button>
+            <h2 id="pantry-modal-title" class="pantry-modal-title">보유 재료</h2>
+            <span class="pantry-modal-spacer" aria-hidden="true"></span>
+        </div>
+
+        <!-- 1단계: 카테고리 고르기 -->
+        <div id="pantry-view-categories" class="pantry-view">
+            <p class="hint">카테고리를 눌러 재료를 확인하세요.</p>
+            <div class="category-grid">
+                {% for group in pantry_groups %}
+                <button type="button" class="category-tile {% if not group.pantry %}is-empty{% endif %}"
+                        data-open-category="{{ group.name }}">
+                    {% if group.soon_count %}<span class="category-tile-alert" title="유통기한 임박/지남">⏰{{ group.soon_count }}</span>{% endif %}
+                    <span class="category-tile-icon">{{ group.icon }}</span>
+                    <span class="category-tile-name">{{ group.name }}</span>
+                    <span class="category-tile-count">
+                        {% if group.pantry %}{{ group.pantry|length }}종{% else %}비어 있음{% endif %}
+                    </span>
+                </button>
+                {% endfor %}
+            </div>
+
+            <button type="button" class="staples-open" data-open-staples>
+                <span>🧂 항상 있는 재료 <small>(레시피 추천에서 '있음'으로 계산)</small></span>
+                <span class="staples-open-count">{{ staples|length }}개 ›</span>
+            </button>
+        </div>
+
+        <!-- 2단계: 카테고리 안의 재료 -->
+        {% for group in pantry_groups %}
+        <div class="pantry-view pantry-view-items" data-category-view="{{ group.name }}" hidden>
+            <h3 class="pantry-group-title">
+                <span>{{ group.icon }} {{ group.name }}</span>
+                <span class="pantry-group-count">{{ group.pantry|length }}종</span>
+            </h3>
+
+            {% if group.pantry %}
+            <p class="hint">실제 남은 양과 다르면 −/+ 나 수정으로 맞춰 주세요. 분류가 틀리면 수정에서 바꿀 수 있어요.</p>
+            <ul class="pantry-list">
+                {% for item in group.pantry %}
+                {% set unit_lower = (item.unit or '개')|lower %}
+                <li data-id="{{ item.id }}"
+                    data-name="{{ item.ingredient.name }}"
+                    data-qty="{{ '%g'|format(item.quantity) if item.quantity is not none else '' }}"
+                    data-unit="{{ item.unit or '' }}"
+                    data-expiry="{{ item.expires_on.isoformat() if item.expires_on else '' }}"
+                    data-category="{{ group.name }}">
+                    <span class="pantry-name">
+                        {{ item.ingredient.name }}
+                        {% if item.quantity is not none %}
+                        <strong>{{ '%g'|format(item.quantity) }}{{ item.unit or '개' }}</strong>
+                        {% else %}
+                        <em class="qty-unknown">수량 모름</em>
+                        {% endif %}
+                        {% if item.expires_on %}
+                        {% set left = (item.expires_on - today).days %}
+                        {% if left < 0 %}
+                        <span class="exp-badge exp-over">{{ -left }}일 지남</span>
+                        {% elif left == 0 %}
+                        <span class="exp-badge exp-soon">오늘까지</span>
+                        {% elif left <= 3 %}
+                        <span class="exp-badge exp-soon">D-{{ left }}</span>
+                        {% else %}
+                        <span class="exp-badge">D-{{ left }}</span>
+                        {% endif %}
+                        {% endif %}
+                    </span>
+                    <span class="pantry-actions">
+                        {% if item.quantity is not none and unit_lower not in ['g', 'kg', 'ml', 'l', '리터'] %}
+                        <button type="button" class="qty-btn" data-action="minus" title="1 줄이기">−</button>
+                        <button type="button" class="qty-btn" data-action="plus" title="1 늘리기">+</button>
+                        {% endif %}
+                        <button type="button" class="edit-btn" data-action="edit">수정</button>
+                        <button type="button" class="delete-btn" data-action="delete">삭제</button>
+                    </span>
+                    <form class="pantry-edit-form" hidden>
+                        <input type="number" name="qty" step="any" min="0" placeholder="남은 수량">
+                        <input type="text" name="unit" placeholder="단위 (예: 개, g)">
+                        <label class="date-field">
+                            <span>유통기한</span>
+                            <input type="date" name="expiry">
+                        </label>
+                        <select name="category" aria-label="카테고리">
+                            {% for c in categories %}
+                            <option value="{{ c }}" {% if c == group.name %}selected{% endif %}>{{ c }}</option>
+                            {% endfor %}
+                        </select>
+                        <button type="submit">저장</button>
+                        <button type="button" data-action="cancel">취소</button>
+                    </form>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="pantry-empty">이 카테고리에는 아직 재료가 없어요.</p>
+            {% endif %}
+        </div>
+        {% endfor %}
+
+        <!-- 2단계: 항상 있는 재료 -->
+        <div id="pantry-view-staples" class="pantry-view" hidden>
+            <p class="hint">여기 있는 재료는 냉장고에 없어도 레시피 추천에서 '있는 재료'로 계산해요.
+                집에 늘 있는 양념만 넣어 두세요.</p>
+            <ul class="staple-chips">
+                {% for s in staples %}
+                <li class="staple-chip">
+                    {{ s.name }}
+                    <button type="button" class="staple-remove" data-staple-remove="{{ s.id }}"
+                            data-name="{{ s.name }}" aria-label="{{ s.name }} 빼기">✕</button>
+                </li>
+                {% else %}
+                <li class="pantry-empty">아직 없어요. 아래에서 추가해 보세요.</li>
+                {% endfor %}
+            </ul>
+            <form id="staple-form" class="staple-form">
+                <input type="text" name="name" placeholder="예: 다진마늘, 굴소스" autocomplete="off" required>
+                <button type="submit">추가</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script src="/static/app.js"></script>
+<script>
+// ---------------- 보유 재료 창 열기 / 카테고리 이동 / 뒤로가기 ----------------
+// 화면 단계를 브라우저 기록(history)에 남겨서
+// '← 뒤로' 버튼과 휴대폰 뒤로가기 버튼이 똑같이 한 단계씩 돌아가게 함.
+//   기록 없음            -> 창 닫힘
+//   {pantry: "categories"} -> 카테고리 화면
+//   {pantry: "items", category: "채소"} -> 채소 재료 화면
+//   {pantry: "staples"}  -> 항상 있는 재료 화면
+(function () {
+    const modal = document.getElementById("pantry-modal");
+    const openBtn = document.getElementById("pantry-open");
+    const backBtn = document.getElementById("pantry-back");
+    const title = document.getElementById("pantry-modal-title");
+    const categoryView = document.getElementById("pantry-view-categories");
+    const staplesView = document.getElementById("pantry-view-staples");
+    const itemViews = modal.querySelectorAll("[data-category-view]");
+    const box = modal.querySelector(".modal-box");
+
+    function render(state) {
+        const view = state && state.pantry;
+
+        if (!view) {
+            modal.classList.add("hidden");
+            document.body.style.overflow = "";
+            return;
+        }
+
+        modal.classList.remove("hidden");
+        document.body.style.overflow = "hidden"; // 창 뒤 화면이 같이 스크롤되지 않게
+
+        categoryView.hidden = view !== "categories";
+        staplesView.hidden = view !== "staples";
+        itemViews.forEach((v) => (v.hidden = !(view === "items" && v.dataset.categoryView === state.category)));
+
+        if (view === "items") title.textContent = state.category;
+        else if (view === "staples") title.textContent = "항상 있는 재료";
+        else title.textContent = "보유 재료";
+        box.scrollTop = 0;
+    }
+
+    openBtn.addEventListener("click", () => {
+        history.pushState({ pantry: "categories" }, "");
+        render(history.state);
+    });
+
+    categoryView.addEventListener("click", (e) => {
+        if (e.target.closest("[data-open-staples]")) {
+            history.pushState({ pantry: "staples" }, "");
+            render(history.state);
+            return;
+        }
+        const tile = e.target.closest("[data-open-category]");
+        if (!tile) return;
+        history.pushState({ pantry: "items", category: tile.dataset.openCategory }, "");
+        render(history.state);
+    });
+
+    // '← 뒤로' = 브라우저 뒤로가기와 같게
+    backBtn.addEventListener("click", () => history.back());
+    window.addEventListener("popstate", (e) => render(e.state));
+
+    // 창 바깥(어두운 부분)을 누르거나 ESC를 누르면 한 단계 뒤로
+    modal.addEventListener("click", (e) => {
+        if (e.target === modal) history.back();
+    });
+    document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !modal.classList.contains("hidden")) history.back();
+    });
+
+    // 수량을 고치면 페이지가 새로고침되는데, 그때도 보던 화면을 그대로 다시 보여줌
+    render(history.state);
+})();
+
+// ---------------- 보유 재료 수량/카테고리 직접 수정 ----------------
+(function () {
+    const modal = document.getElementById("pantry-modal");
+    if (!modal) return;
+
+    // 서버에 저장. 수량 0 이하면 서버가 목록에서 뺌
+    async function saveItem(li, body) {
+        li.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        try {
+            const res = await fetch(`/ingredients/pantry/${li.dataset.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+            });
+            if (!res.ok) throw new Error("수정 실패 (" + res.status + ")");
+            location.reload();
+        } catch (err) {
+            console.error(err);
+            alert("수정하지 못했어요. " + err.message);
+            li.querySelectorAll("button").forEach((b) => (b.disabled = false));
+        }
+    }
+
+    async function removeItem(li) {
+        if (!confirm(`${li.dataset.name}을(를) 냉장고에서 뺄까요?`)) return;
+        try {
+            const res = await fetch(`/ingredients/pantry/${li.dataset.id}`, { method: "DELETE" });
+            if (!res.ok) throw new Error("삭제 실패 (" + res.status + ")");
+            location.reload();
+        } catch (err) {
+            console.error(err);
+            alert("삭제하지 못했어요. " + err.message);
+        }
+    }
+
+    // 버튼이 많아서 창 하나에 이벤트를 걸고, 어떤 버튼인지 data-action으로 구분
+    modal.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-action]");
+        if (!btn) return;
+        const li = btn.closest("li[data-id]");
+        if (!li) return;
+
+        const action = btn.dataset.action;
+        const qty = li.dataset.qty === "" ? null : Number(li.dataset.qty);
+        const form = li.querySelector(".pantry-edit-form");
+
+        if (action === "plus") {
+            saveItem(li, { quantity: qty + 1 });
+        } else if (action === "minus") {
+            const next = Math.round((qty - 1) * 10000) / 10000;
+            if (next <= 0 && !confirm(`${li.dataset.name}을(를) 다 쓴 걸로 하고 목록에서 뺄까요?`)) return;
+            saveItem(li, { quantity: next });
+        } else if (action === "edit") {
+            form.qty.value = qty === null ? "" : qty;
+            form.unit.value = li.dataset.unit || (qty === null ? "개" : "");
+            form.category.value = li.dataset.category;
+            form.expiry.value = li.dataset.expiry;
+            form.hidden = false;
+            form.qty.focus();
+        } else if (action === "cancel") {
+            form.hidden = true;
+        } else if (action === "delete") {
+            removeItem(li);
+        }
+    });
+
+    // 수정 칸에서 저장: 바뀐 것만 보냄
+    modal.addEventListener("submit", (e) => {
+        const form = e.target.closest(".pantry-edit-form");
+        if (!form) return;
+        e.preventDefault();
+        const li = form.closest("li[data-id]");
+        const body = {};
+
+        const qtyText = form.qty.value.trim();
+        if (qtyText !== "") {
+            const value = Number(qtyText);
+            if (Number.isNaN(value) || value < 0) {
+                alert("남은 수량을 숫자로 적어 주세요.");
+                return;
+            }
+            if (value === 0 && !confirm(`0으로 하면 ${li.dataset.name}이(가) 목록에서 빠져요. 계속할까요?`)) return;
+            body.quantity = value;
+            body.unit = form.unit.value.trim();
+        }
+
+        if (form.category.value !== li.dataset.category) {
+            body.category = form.category.value;
+        }
+
+        // 유통기한: 바꿨으면 보냄 (칸을 비우면 null -> 기한 지움)
+        if (form.expiry.value !== li.dataset.expiry) {
+            body.expires_on = form.expiry.value || null;
+        }
+
+        if (Object.keys(body).length === 0) {
+            form.hidden = true; // 바뀐 게 없음
+            return;
+        }
+        saveItem(li, body);
+    });
+})();
+
+// ---------------- 항상 있는 재료 추가/빼기 ----------------
+(function () {
+    const view = document.getElementById("pantry-view-staples");
+    const form = document.getElementById("staple-form");
+    if (!view || !form) return;
+
+    async function send(url, options, failMessage) {
+        try {
+            const res = await fetch(url, options);
+            if (!res.ok) {
+                let detail = failMessage + " (" + res.status + ")";
+                try {
+                    const data = await res.json();
+                    if (typeof data.detail === "string") detail = data.detail;
+                } catch (err) {}
+                throw new Error(detail);
+            }
+            location.reload(); // 새로고침해도 이 화면이 그대로 다시 열림
+        } catch (err) {
+            console.error(err);
+            alert(err.message);
+        }
+    }
+
+    view.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-staple-remove]");
+        if (!btn) return;
+        if (!confirm(`${btn.dataset.name}을(를) '항상 있는 재료'에서 뺄까요?`)) return;
+        btn.disabled = true;
+        send(`/ingredients/staples/${btn.dataset.stapleRemove}`, { method: "DELETE" }, "빼지 못했어요.");
+    });
+
+    form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const name = form.name.value.trim();
+        if (!name) return;
+        form.querySelector("button[type=submit]").disabled = true;
+        send(
+            "/ingredients/staples",
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name }),
+            },
+            "추가하지 못했어요."
+        );
+    });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,850 @@
+* { box-sizing: border-box; }
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    margin: 0;
+    background: #f7f7f5;
+    color: #222;
+}
+.topbar {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 14px 20px;
+    background: #ffffff;
+    border-bottom: 1px solid #eaeaea;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+}
+.logo { font-weight: 700; text-decoration: none; color: #222; font-size: 18px; }
+.container {
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 16px 16px 90px;
+}
+h1 { font-size: 22px; margin: 12px 0; }
+h2 { font-size: 16px; margin: 0 0 8px; }
+.card {
+    background: #fff;
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+}
+.hint { font-size: 13px; color: #888; margin: 0 0 10px; }
+form { display: flex; gap: 6px; flex-wrap: wrap; }
+input {
+    flex: 1;
+    min-width: 100px;
+    padding: 10px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    font-size: 14px;
+}
+button {
+    padding: 10px 14px;
+    border: none;
+    border-radius: 8px;
+    background: #ff7a45;
+    color: #fff;
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+}
+button:hover { background: #ff5c1f; }
+button:disabled {
+    background: #ccc;
+    cursor: not-allowed;
+}
+.pantry-list { list-style: none; padding: 0; margin: 0; }
+.pantry-list li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid #f0f0f0;
+    font-size: 14px;
+}
+.delete-btn {
+    background: none;
+    color: #bbb;
+    padding: 4px 8px;
+    font-size: 12px;
+}
+.cta {
+    display: block;
+    text-align: center;
+    padding: 14px;
+    background: #222;
+    color: #fff;
+    border-radius: 10px;
+    text-decoration: none;
+    font-weight: 600;
+    margin-top: 8px;
+}
+.photo-label {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 10px 14px;
+    background: #f0f0f0;
+    color: #333;
+    border-radius: 8px;
+    font-size: 14px;
+    cursor: pointer;
+}
+.photo-label:hover { background: #e5e5e5; }
+.photo-input { display: none; }
+.reply { margin-top: 10px; font-size: 14px; color: #ff5c1f; min-height: 18px; }
+.recipe-item {
+    border: 1px solid #eee;
+    border-radius: 10px;
+    padding: 12px;
+    margin-top: 10px;
+    cursor: pointer;
+    transition: box-shadow 0.15s;
+}
+.recipe-item:hover {
+    box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+}
+.recipe-item h3 { margin: 0 0 6px; font-size: 15px; }
+.recipe-item .missing { font-size: 13px; color: #d9534f; }
+.recipe-item .ok { font-size: 13px; color: #4caf50; }
+
+.modal-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 16px;
+}
+.modal-overlay.hidden { display: none; }
+
+.modal-box {
+    background: #fff;
+    border-radius: 12px;
+    padding: 20px;
+    max-width: 480px;
+    width: 100%;
+    max-height: 85vh;
+    overflow-y: auto;
+    position: relative;
+}
+.modal-close {
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    background: none;
+    color: #888;
+    font-size: 22px;
+    line-height: 1;
+    padding: 4px 8px;
+}
+.modal-image {
+    width: 100%;
+    border-radius: 8px;
+    margin-bottom: 12px;
+}
+.modal-cuisine {
+    font-size: 13px;
+    color: #ff7a45;
+    font-weight: 500;
+    margin-left: 6px;
+}
+.modal-ingredients {
+    font-size: 14px;
+    color: #444;
+    line-height: 1.6;
+}
+.modal-instructions {
+    font-size: 14px;
+    line-height: 1.8;
+    white-space: pre-line;
+    color: #333;
+}
+.step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.step-item {
+    display: flex;
+    gap: 10px;
+}
+.step-number {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    background: #ff7a45;
+    color: #fff;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+}
+.step-body { flex: 1; }
+.step-image {
+    width: 100%;
+    max-width: 320px;
+    border-radius: 8px;
+    margin-bottom: 6px;
+    display: block;
+}
+.step-text {
+    font-size: 14px;
+    line-height: 1.6;
+    color: #333;
+    margin: 0;
+}
+
+/* ---------- AI 레시피 채팅 ---------- */
+.rc-log {
+    max-height: 360px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.rc-bubble {
+    max-width: 85%;
+    padding: 10px 12px;
+    border-radius: 12px;
+    font-size: 14px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+.rc-user {
+    align-self: flex-end;
+    background: #ff7a45;
+    color: #fff;
+}
+.rc-bot {
+    align-self: flex-start;
+    background: #f0f0f0;
+    color: #333;
+}
+.rc-card {
+    margin-top: 0;
+    font-size: 13px;
+}
+
+/* ---------- 레시피 확정 버튼 ---------- */
+.confirm-btn {
+    display: block;
+    width: 100%;
+    margin-top: 16px;
+    padding: 14px;
+    background: #222;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    border-radius: 10px;
+}
+.confirm-btn:hover { background: #000; }
+
+/* ---------- 요리 모드 (큰 화면) ---------- */
+.cook-page {
+    max-width: 600px;
+    margin: 0 auto;
+}
+.back-link {
+    display: inline-block;
+    margin-bottom: 14px;
+    font-size: 15px;
+    color: #555;
+    text-decoration: none;
+}
+.cook-image {
+    width: 100%;
+    border-radius: 12px;
+    margin-bottom: 16px;
+}
+.cook-title {
+    font-size: 28px;
+    margin: 0 0 6px;
+}
+.cook-cuisine {
+    display: inline-block;
+    font-size: 14px;
+    color: #ff7a45;
+    font-weight: 600;
+    margin-bottom: 16px;
+}
+.cook-section-title {
+    font-size: 20px;
+    margin: 24px 0 12px;
+    border-bottom: 2px solid #ff7a45;
+    padding-bottom: 6px;
+}
+.cook-ingredients {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    font-size: 18px;
+    line-height: 2;
+}
+.cook-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+}
+.cook-step {
+    display: flex;
+    gap: 16px;
+}
+.cook-step-number {
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    background: #ff7a45;
+    color: #fff;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 700;
+}
+.cook-step-body { flex: 1; }
+.cook-step-image {
+    width: 100%;
+    max-width: 480px;
+    border-radius: 10px;
+    margin-bottom: 10px;
+    display: block;
+}
+.cook-step-text {
+    font-size: 19px;
+    line-height: 1.8;
+    color: #222;
+    margin: 0;
+}
+.cook-instructions {
+    font-size: 18px;
+    line-height: 1.9;
+    white-space: pre-line;
+    color: #222;
+}
+
+/* ---------- 요리 모드 탭 (레시피 / 영양정보) ---------- */
+.cook-tabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+.cook-tab {
+    flex: 1;
+    text-align: center;
+    padding: 12px;
+    border-radius: 10px;
+    background: #eee;
+    color: #555;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 15px;
+}
+.cook-tab.active {
+    background: #ff7a45;
+    color: #fff;
+}
+
+/* ---------- 영양정보 페이지 ---------- */
+.nutri-calories {
+    text-align: center;
+    font-size: 20px;
+    margin: 20px 0;
+    color: #555;
+}
+.nutri-calories-num {
+    font-size: 52px;
+    font-weight: 800;
+    color: #ff7a45;
+}
+.nutri-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.nutri-box {
+    background: #fff;
+    border-radius: 12px;
+    padding: 16px;
+    text-align: center;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+}
+.nutri-label {
+    font-size: 14px;
+    color: #888;
+    margin-bottom: 6px;
+}
+.nutri-value {
+    font-size: 24px;
+    font-weight: 700;
+    color: #222;
+}
+
+/* ---------- 하단 탭바 ---------- */
+.tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    background: #fff;
+    border-top: 1px solid #eaeaea;
+    z-index: 90;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.tabbar-item {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 10px 0 8px;
+    text-decoration: none;
+    color: #999;
+}
+.tabbar-icon { font-size: 22px; filter: grayscale(1); opacity: 0.6; }
+.tabbar-label { font-size: 12px; font-weight: 600; }
+.tabbar-item.active { color: #ff7a45; }
+.tabbar-item.active .tabbar-icon { filter: none; opacity: 1; }
+
+/* ---------- 요리 완성 버튼 ---------- */
+.complete-btn {
+    display: block;
+    width: 100%;
+    margin-top: 32px;
+    padding: 16px;
+    background: #4caf50;
+    color: #fff;
+    font-size: 17px;
+    font-weight: 700;
+    border-radius: 12px;
+}
+.complete-btn:hover { background: #3d9140; }
+.complete-msg {
+    text-align: center;
+    font-size: 14px;
+    color: #4caf50;
+    min-height: 20px;
+    margin: 10px 0 0;
+}
+
+/* ---------- 보유 재료 목록: 여는 버튼 ---------- */
+.pantry-card { padding: 0; overflow: hidden; }
+.pantry-toggle {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    padding: 16px;
+    background: #fff;
+    color: #222;
+    border-radius: 0;
+    font-size: 16px;
+    font-weight: 700;
+    text-align: left;
+}
+.pantry-toggle:hover { background: #fafafa; }
+.pantry-toggle-meta { display: flex; align-items: center; gap: 8px; }
+.pantry-total {
+    font-size: 13px;
+    font-weight: 600;
+    color: #ff7a45;
+    background: #fff3ed;
+    padding: 2px 10px;
+    border-radius: 999px;
+}
+.pantry-toggle-arrow { color: #999; font-size: 20px; line-height: 1; }
+
+/* ---------- 보유 재료 창 (위쪽 .modal-overlay / .modal-box 재사용) ---------- */
+.pantry-modal-box { padding: 0 16px 16px; }
+.pantry-modal-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 -16px 8px;
+    padding: 12px 12px;
+    background: #fff;
+    border-bottom: 1px solid #f0f0f0;
+}
+.pantry-back {
+    flex: 0 0 72px;
+    padding: 6px 8px;
+    background: none;
+    color: #555;
+    font-size: 14px;
+    text-align: left;
+}
+.pantry-back:hover { background: #f5f5f5; color: #222; }
+.pantry-modal-title { flex: 1; margin: 0; text-align: center; font-size: 16px; }
+.pantry-modal-spacer { flex: 0 0 72px; }
+.pantry-view[hidden] { display: none; }
+.pantry-empty { color: #999; font-size: 14px; margin: 14px 0; text-align: center; }
+
+/* 1단계: 카테고리 칸 */
+.category-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+.category-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 14px 6px;
+    background: #f7f7f5;
+    color: #222;
+    border: 1px solid #eee;
+    border-radius: 12px;
+}
+.category-tile:hover { background: #fff3ed; border-color: #ffd2bf; }
+.category-tile-icon { font-size: 26px; line-height: 1; }
+.category-tile-name { font-size: 13px; font-weight: 700; }
+.category-tile-count { font-size: 12px; font-weight: 600; color: #ff7a45; }
+.category-tile.is-empty { opacity: 0.55; }
+.category-tile.is-empty .category-tile-count { color: #999; }
+
+/* 2단계: 카테고리 안의 재료 */
+.pantry-group-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 4px 0 8px;
+    padding: 8px 10px;
+    background: #f7f7f5;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #444;
+}
+.pantry-group-count { font-size: 12px; font-weight: 600; color: #999; }
+.pantry-view-items .pantry-list li { padding-left: 4px; padding-right: 4px; }
+.pantry-view-items .pantry-list li:last-child { border-bottom: none; }
+
+/* ---------- 보유 재료: 수량 수정 (−/+, 수정, 삭제) ---------- */
+.pantry-list li { flex-wrap: wrap; gap: 6px; }
+.pantry-name { flex: 1 1 auto; }
+.qty-unknown { color: #999; font-style: normal; font-size: 13px; }
+.pantry-actions { display: flex; gap: 4px; align-items: center; }
+
+/* 위쪽 button 규칙(주황 배경, 흰 글씨)을 덮어씀 */
+.qty-btn,
+.edit-btn {
+    min-width: 32px;
+    padding: 4px 10px;
+    border: 1px solid #ddd;
+    background: #fff;
+    color: #333;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+.qty-btn:hover,
+.edit-btn:hover { background: #f2f2f2; color: #111; }
+.qty-btn:disabled,
+.edit-btn:disabled { background: #fff; opacity: 0.5; }
+
+.delete-btn:hover { background: none; color: #d9534f; }
+
+.pantry-edit-form { flex-basis: 100%; margin-top: 4px; }
+.pantry-edit-form[hidden] { display: none; }
+.pantry-edit-form input { min-width: 0; padding: 8px; }
+.pantry-edit-form select {
+    flex: 1 1 100%;
+    padding: 8px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    font-size: 14px;
+    background: #fff;
+    color: #222;
+}
+.pantry-edit-form button { padding: 8px 12px; }
+.pantry-edit-form button[data-action="cancel"] { background: #f0f0f0; color: #333; }
+.pantry-edit-form button[data-action="cancel"]:hover { background: #e5e5e5; }
+
+/* ---------- 유통기한 ---------- */
+/* 날짜 입력칸 + 위에 작은 제목 */
+.date-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 140px;
+    font-size: 12px;
+    color: #888;
+}
+.date-field small { color: #aaa; }
+.date-field input { flex: none; width: 100%; min-width: 0; color: #222; }
+
+/* 직접 재료 추가: 칸마다 위에 작은 제목 (재료 이름 / 수량 / 유통기한) */
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 40%;
+    min-width: 0;
+    font-size: 12px;
+    color: #888;
+}
+.field small { color: #aaa; }
+.field input { flex: none; width: 100%; min-width: 0; color: #222; }
+#manual-form button[type="submit"] { align-self: flex-end; }
+
+/* 재료 이름 옆 D-3 표시 */
+.exp-badge {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #f0f0f0;
+    color: #777;
+    font-size: 11px;
+    font-weight: 600;
+    vertical-align: middle;
+}
+.exp-badge.exp-soon { background: #fff3ed; color: #ff5c1f; }
+.exp-badge.exp-over { background: #fdecea; color: #d9534f; }
+
+/* 보유 재료 버튼의 '임박 N' 표시 */
+.soon-badge {
+    font-size: 12px;
+    font-weight: 700;
+    color: #d9534f;
+    background: #fdecea;
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+/* 카테고리 칸 오른쪽 위 '⏰2' 표시 */
+.category-tile { position: relative; }
+.category-tile-alert {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #d9534f;
+}
+
+/* ---------- 항상 있는 재료 (기본 양념) ---------- */
+.staples-open {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 12px;
+    padding: 12px 14px;
+    background: #fff;
+    color: #333;
+    border: 1px dashed #ddd;
+    border-radius: 12px;
+    font-size: 14px;
+    text-align: left;
+}
+.staples-open:hover { background: #fafafa; }
+.staples-open small { color: #999; font-weight: 400; }
+.staples-open-count { flex-shrink: 0; color: #ff7a45; font-weight: 700; }
+
+.staple-chips {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0;
+    margin: 0 0 14px;
+}
+.staple-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 4px 4px 12px;
+    background: #f7f7f5;
+    border: 1px solid #eee;
+    border-radius: 999px;
+    font-size: 14px;
+}
+.staple-remove {
+    padding: 2px 8px;
+    background: none;
+    color: #aaa;
+    font-size: 12px;
+    border-radius: 999px;
+}
+.staple-remove:hover { background: #fdecea; color: #d9534f; }
+.staple-form input { min-width: 0; }
+
+/* ---------- 사진 인식 결과 확인 ---------- */
+.photo-confirm {
+    margin-top: 12px;
+    padding: 12px;
+    background: #fffaf7;
+    border: 1px solid #ffd2bf;
+    border-radius: 10px;
+}
+.photo-confirm[hidden] { display: none; }
+.photo-confirm-title { margin: 0 0 4px; font-size: 14px; font-weight: 700; color: #333; }
+.photo-confirm-list { list-style: none; padding: 0; margin: 0 0 8px; }
+.photo-confirm-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0;
+}
+.photo-confirm-row.is-off input[type="text"] { opacity: 0.4; text-decoration: line-through; }
+.photo-confirm-check { flex: none; width: 18px; height: 18px; min-width: 0; accent-color: #ff7a45; }
+.photo-confirm-name { flex: 1 1 55%; min-width: 0; padding: 8px; }
+.photo-confirm-qty { flex: 1 1 35%; min-width: 0; padding: 8px; }
+.photo-confirm-add {
+    padding: 6px 10px;
+    background: none;
+    color: #ff7a45;
+    font-size: 13px;
+}
+.photo-confirm-add:hover { background: #fff3ed; }
+.photo-confirm-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.photo-confirm-cancel { background: #f0f0f0; color: #333; }
+.photo-confirm-cancel:hover { background: #e5e5e5; }
+
+/* ---------- 요리 모드: 인분 조절 ---------- */
+.servings-box {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin: 8px 0 4px;
+    padding: 12px 14px;
+    background: #fff3ed;
+    border-radius: 12px;
+}
+.servings-text { display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.servings-text small { font-size: 12px; color: #888; }
+.servings-stepper { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.servings-stepper .qty-btn { min-width: 36px; padding: 6px 10px; font-size: 16px; }
+.servings-value { font-size: 15px; color: #333; }
+.servings-value b { font-size: 20px; color: #ff5c1f; }
+.ing-amount { color: #ff5c1f; font-weight: 600; }
+.servings-note { margin-top: 8px; }
+
+/* ---------- 레시피 검색: 외부에서 찾는 중 안내 ---------- */
+.search-status {
+    margin-top: 12px;
+    padding: 12px;
+    background: #f7f7f5;
+    border-radius: 10px;
+}
+.status-line { margin: 0 0 6px; font-size: 14px; line-height: 1.5; color: #333; }
+.status-line:last-child { margin-bottom: 0; }
+.status-miss { color: #666; }
+.status-tip { font-size: 12px; color: #999; }
+.status-ok { color: #2e7d32; font-weight: 600; }
+.status-fail { color: #d9534f; font-weight: 600; }
+
+/* "찾는 중이에요..." 점이 하나씩 늘어나는 효과 */
+.status-loading { color: #ff5c1f; font-weight: 600; }
+.status-loading::after,
+.rc-loading::after {
+    content: "";
+    display: inline-block;
+    width: 1.5em;
+    text-align: left;
+    animation: loading-dots 1.2s steps(4, end) infinite;
+}
+@keyframes loading-dots {
+    0%   { content: ""; }
+    25%  { content: "."; }
+    50%  { content: ".."; }
+    75%  { content: "..."; }
+}
+
+/* ---------- 레시피 찾기 작업: 모든 화면 공통 ---------- */
+/* 위쪽 "🔍 '부대찌개' 레시피 찾는 중" 표시 */
+.job-running-bar {
+    position: sticky;
+    top: 53px; /* 위쪽 로고 줄 바로 아래 */
+    z-index: 49;
+    padding: 8px 16px;
+    background: #fff3ed;
+    color: #ff5c1f;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+    border-bottom: 1px solid #ffd2bf;
+}
+.job-running-bar[hidden] { display: none; }
+.job-running-bar::after {
+    content: "";
+    display: inline-block;
+    width: 1.5em;
+    text-align: left;
+    animation: loading-dots 1.2s steps(4, end) infinite;
+}
+
+/* 다 찾으면 아래쪽에 뜨는 알림 */
+.job-toasts {
+    position: fixed;
+    left: 50%;
+    bottom: 80px; /* 하단 탭바 위 */
+    transform: translateX(-50%);
+    z-index: 95;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: calc(100% - 32px);
+    max-width: 448px;
+}
+.job-toast {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    background: #222;
+    color: #fff;
+    border-radius: 12px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+    font-size: 14px;
+}
+.job-toast span { flex: 1; }
+.job-toast.is-fail { background: #5a2a28; }
+.job-toast-link {
+    flex-shrink: 0;
+    padding: 6px 12px;
+    background: #ff7a45;
+    color: #fff;
+    border-radius: 8px;
+    text-decoration: none;
+    font-weight: 700;
+}
+.job-toast-close {
+    flex-shrink: 0;
+    padding: 2px 8px;
+    background: none;
+    color: #bbb;
+    font-size: 18px;
+}
+.job-toast-close:hover { background: none; color: #fff; }
+
+/* ---------- AI 채팅: 제목 줄 + 대화 지우기 ---------- */
+.rc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rc-head h2 { margin-bottom: 8px; }
+.rc-clear {
+    padding: 4px 8px;
+    background: none;
+    color: #999;
+    font-size: 12px;
+    font-weight: 500;
+}
+.rc-clear:hover { background: #f5f5f5; color: #555; }

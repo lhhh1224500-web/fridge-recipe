@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}냉장고 레시피{% endblock %}</title>
+    <link rel="stylesheet" href="/static/style.css?v=12">
+    <!-- 레시피 찾기 작업: 다른 화면으로 가도 이어서 확인하고, 끝나면 알림 -->
+    <script src="/static/search-jobs.js?v=2"></script>
+</head>
+<body>
+    {% set path = request.url.path %}
+
+    <header class="topbar">
+        <a href="/" class="logo">🥕 냉장고 파먹기</a>
+    </header>
+
+    <main class="container">
+        {% block content %}{% endblock %}
+    </main>
+
+    <nav class="tabbar">
+        <a href="/" class="tabbar-item {% if path == '/' %}active{% endif %}">
+            <span class="tabbar-icon">🧊</span>
+            <span class="tabbar-label">내 냉장고</span>
+        </a>
+        <a href="/recipes-page" class="tabbar-item {% if path.startswith('/recipes-page') %}active{% endif %}">
+            <span class="tabbar-icon">🍳</span>
+            <span class="tabbar-label">레시피</span>
+        </a>
+        <a href="/my-recipe" class="tabbar-item {% if path.startswith('/my-recipe') or path.startswith('/cook') %}active{% endif %}">
+            <span class="tabbar-icon">📌</span>
+            <span class="tabbar-label">내 요리</span>
+        </a>
+    </nav>
+</body>
+</html>
