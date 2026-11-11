@@ -17,6 +17,6 @@ node_modules/
 .vscode/
 .idea/
 
-# DB 파일: 지금은 화면 확인용으로 레시피가 든 DB를 같이 올림
-# 나중에 PostgreSQL로 옮기면 아래 줄의 # 을 지워서 올리지 않게 하기
-# data/
+# 내 PC의 SQLite DB: 배포 서버는 Neon(PostgreSQL)을 쓰고,
+# 이 파일에는 회원 비밀번호 해시가 들어가서 올리지 않음
+data/

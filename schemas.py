@@ -74,6 +74,8 @@ class RecipeOut(BaseModel):
     source: Optional[str] = None      # "식품안전나라(식약처)", "TheMealDB", "웹 검색" ...
     source_url: Optional[str] = None  # 인터넷에서 찾은 레시피면 첫 번째 참고 글 주소
     source_links: List[SourceLinkOut] = []  # 인터넷에서 찾은 레시피의 참고한 글 + 함께 본 글 (확인된 것만)
+    summary: Optional[str] = None     # 한 줄 소개 (같은 이름의 레시피가 여러 개일 때 구분용)
+    created_by: Optional[int] = None  # 찾아온 사람의 번호 (그 사람과 관리자만 삭제 가능)
     ingredients: List[RecipeIngredientOut] = []
 
     # 1인분 기준 영양 정보
@@ -96,10 +98,10 @@ class RecipeLookupOut(BaseModel):
 
 
 class ExternalFetchOut(BaseModel):
-    """DB에 없을 때 외부(식약처 -> TheMealDB -> 웹 검색)에서 찾아본 결과"""
+    """DB에 없을 때 외부(식약처 -> TheMealDB)에서 찾아본 결과"""
     query: str
     found: bool
-    source: Optional[str] = None    # "식품안전나라", "TheMealDB", "웹 검색", 이미 있었으면 "DB"
+    source: Optional[str] = None    # "식품안전나라", "TheMealDB", 이미 있었으면 "DB"
     message: str
     recipes: List[RecipeOut] = []
 
@@ -157,3 +159,5 @@ class RecipeChatResponse(BaseModel):
     recipes: List[RecipeOut] = []
     # 사용자가 특정 요리를 물었는데 DB에 없으면 그 요리 이름 (외부 검색을 이어서 함)
     missing_dish: Optional[str] = None
+    # True면 '이미 있는 레시피 말고 다른 레시피'를 찾아야 함 ("다른 김치찌개 레시피 알려줘")
+    find_another: bool = False

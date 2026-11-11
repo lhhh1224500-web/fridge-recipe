@@ -10,10 +10,15 @@ FastAPI 앱 진입점.
     - API 문서: http://localhost:8000/docs        (Swagger, 테스트용)
     - 휴대폰: 컴퓨터와 같은 wifi에서 http://<컴퓨터 IP>:8000 접속
 """
+import os
+import secrets
+import logging
 from datetime import date
 
 from fastapi import FastAPI, Request, Depends, HTTPException
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import select, inspect
@@ -27,6 +32,10 @@ from categories import (
     seed_default_staples,
 )
 from routers import ingredients, recipes, chat, recipe_chat
+import auth
+from auth import get_optional_user
+
+logger = logging.getLogger(__name__)
 
 # 앱 시작 시 DB 파일/테이블이 없으면 자동 생성
 _is_new_db = not inspect(engine).has_table("ingredients")
@@ -41,6 +50,20 @@ if _is_new_db or "ingredients.is_staple" in _added_columns:
 
 app = FastAPI(title="1인 가구 냉장고 레시피 추천")
 
+# 로그인 상태를 서명된 쿠키에 저장. SECRET_KEY가 없으면 서버를 켤 때마다 새로 만들어서
+# 서버를 다시 켜면 모두 로그아웃됨 -> 배포 서버에서는 .env/Render에 SECRET_KEY를 꼭 넣기
+SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY:
+    SECRET_KEY = secrets.token_hex(32)
+    logger.warning("SECRET_KEY가 없어서 임시 키를 만들었어요. 서버를 다시 켜면 로그인이 풀려요.")
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SECRET_KEY,
+    max_age=60 * 60 * 24 * 30,                 # 30일 동안 로그인 유지
+    same_site="lax",
+    https_only=bool(os.getenv("RENDER")),      # Render(https)에서는 https에서만 쿠키를 보냄
+)
+
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
@@ -49,6 +72,7 @@ app.include_router(ingredients.router)
 app.include_router(recipes.router)
 app.include_router(chat.router)
 app.include_router(recipe_chat.router)
+app.include_router(auth.router)
 
 
 def _load_recipe_or_404(db: Session, recipe_id: int) -> models.Recipe:
@@ -69,20 +93,18 @@ def _load_recipe_or_404(db: Session, recipe_id: int) -> models.Recipe:
 
 
 @app.get("/")
-def home(request: Request, db: Session = Depends(get_db)):
-    """메인 화면: 내 냉장고 재료(카테고리별) + 채팅 입력 UI"""
+def home(request: Request, db: Session = Depends(get_db), user=Depends(get_optional_user)):
+    """메인 화면: 내 냉장고 재료(카테고리별) + 채팅 입력 UI. 로그인한 사람만"""
+    if user is None:
+        return RedirectResponse("/login?next=/", status_code=303)
     today = date.today()
-    pantry_items = ingredients.list_pantry(db)
+    pantry_items = ingredients.user_pantry(db, user.id)
 
     # 아직 분류 안 된 재료가 있으면 여기서 한 번에 분류해서 저장 (다음부터는 바로 나옴)
     fill_missing_categories(db, [p.ingredient for p in pantry_items])
 
     pantry_groups = group_pantry_items(pantry_items, include_empty=True, today=today)
-    staples = db.execute(
-        select(models.Ingredient)
-        .where(models.Ingredient.is_staple.is_(True))
-        .order_by(models.Ingredient.name)
-    ).scalars().all()
+    staples = ingredients.user_staples(db, user.id)
 
     return templates.TemplateResponse(
         request=request,

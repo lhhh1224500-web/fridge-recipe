@@ -15,6 +15,7 @@ import schemas
 from routers.ingredients import get_or_create_ingredient
 from pantry_utils import add_to_pantry, parse_quantity
 from synonyms import canonicalize
+from auth import require_user
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -184,9 +185,9 @@ def _parse_photo_with_openai(base64_image: str, mime_type: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 # 공통: 추출된 재료를 실제로 DB(Pantry)에 저장
 # ---------------------------------------------------------------------------
-def _save_ingredients_to_pantry(db: Session, parsed: list[dict]) -> tuple[list[str], list[str]]:
+def _save_ingredients_to_pantry(db: Session, parsed: list[dict], user_id: int) -> tuple[list[str], list[str]]:
     """
-    추출된 재료를 냉장고에 저장. 같은 재료가 있으면 새 줄 대신 수량을 더함.
+    추출된 재료를 user_id 사용자의 냉장고에 저장. 같은 재료가 있으면 새 줄 대신 수량을 더함.
     반환: (재료 이름 목록, 화면에 보여줄 글자 목록 예: ["계란 3개", "대파"])
     """
     added: list[str] = []
@@ -197,7 +198,7 @@ def _save_ingredients_to_pantry(db: Session, parsed: list[dict]) -> tuple[list[s
             continue
         ingredient = get_or_create_ingredient(db, name)
         quantity, unit = parse_quantity(item.get("quantity"))
-        add_to_pantry(db, ingredient.id, quantity, unit)  # 안에서 commit 함
+        add_to_pantry(db, ingredient.id, quantity, unit, user_id=user_id)  # 안에서 commit 함
 
         added.append(ingredient.name)
         if quantity is not None:
@@ -211,15 +212,16 @@ def _save_ingredients_to_pantry(db: Session, parsed: list[dict]) -> tuple[list[s
 # 엔드포인트
 # ---------------------------------------------------------------------------
 @router.post("", response_model=schemas.ChatResponse)
-def chat_add_ingredients(payload: schemas.ChatRequest, db: Session = Depends(get_db)):
-    """채팅 메시지 -> 재료 추출 -> 냉장고(Pantry)에 자동 저장까지 한 번에 처리."""
+def chat_add_ingredients(payload: schemas.ChatRequest, user: models.User = Depends(require_user),
+                         db: Session = Depends(get_db)):
+    """채팅 메시지 -> 재료 추출 -> 내 냉장고(Pantry)에 자동 저장까지 한 번에 처리."""
 
     if OPENAI_API_KEY:
         parsed = _parse_with_openai(payload.message)
     else:
         parsed = _fallback_parse(payload.message)
 
-    added, labels = _save_ingredients_to_pantry(db, parsed)
+    added, labels = _save_ingredients_to_pantry(db, parsed, user.id)
 
     reply = (
         f"냉장고에 추가했어요: {', '.join(labels)}"
@@ -266,7 +268,7 @@ async def _recognize_photo(file: UploadFile) -> list[dict]:
 
 
 @router.post("/photo/preview", response_model=PhotoPreviewResponse)
-async def preview_photo_ingredients(file: UploadFile = File(...)):
+async def preview_photo_ingredients(file: UploadFile = File(...), user: models.User = Depends(require_user)):
     """
     사진 속 재료를 인식만 하고 저장하지 않음.
     화면에서 "이 재료들이 맞나요?"로 보여주고, 사용자가 고친 뒤 /chat/confirm 으로 저장.
@@ -285,7 +287,8 @@ async def preview_photo_ingredients(file: UploadFile = File(...)):
 
 
 @router.post("/confirm", response_model=schemas.ChatResponse)
-def confirm_ingredients(payload: ConfirmRequest, db: Session = Depends(get_db)):
+def confirm_ingredients(payload: ConfirmRequest, user: models.User = Depends(require_user),
+                        db: Session = Depends(get_db)):
     """확인 화면에서 사용자가 고르고 고친 재료만 냉장고에 저장"""
     parsed = [
         {"name": i.name.strip(), "quantity": (i.quantity or "").strip() or None}
@@ -295,7 +298,7 @@ def confirm_ingredients(payload: ConfirmRequest, db: Session = Depends(get_db)):
     if not parsed:
         raise HTTPException(status_code=400, detail="저장할 재료를 하나 이상 골라 주세요.")
 
-    added, labels = _save_ingredients_to_pantry(db, parsed)
+    added, labels = _save_ingredients_to_pantry(db, parsed, user.id)
     return schemas.ChatResponse(
         reply=f"냉장고에 추가했어요: {', '.join(labels)}",
         added_ingredients=added,
@@ -304,14 +307,14 @@ def confirm_ingredients(payload: ConfirmRequest, db: Session = Depends(get_db)):
 
 @router.post("/photo", response_model=schemas.ChatResponse)
 async def chat_add_ingredients_from_photo(
-    file: UploadFile = File(...), db: Session = Depends(get_db)
+    file: UploadFile = File(...), user: models.User = Depends(require_user), db: Session = Depends(get_db)
 ):
     """
     (예전 방식) 사진 업로드 -> 인식 -> 확인 없이 바로 저장.
     지금 화면은 /photo/preview + /confirm 을 쓰고, 이건 호환용으로 남겨둠.
     """
     parsed = await _recognize_photo(file)
-    added, labels = _save_ingredients_to_pantry(db, parsed)
+    added, labels = _save_ingredients_to_pantry(db, parsed, user.id)
 
     reply = (
         f"사진에서 인식해서 추가했어요: {', '.join(labels)}"

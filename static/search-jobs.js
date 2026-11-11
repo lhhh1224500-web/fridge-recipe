@@ -27,7 +27,7 @@ function writeStore(key, value) {
 
 // ---------------------------------------------------------------------------
 // AI 채팅 기록
-// 항목: {type: "bubble", role: "user"|"bot", text} / {type: "cards", recipes: [{id, name, cuisine, ingredientsText}]}
+// 항목: {type: "bubble", role: "user"|"bot", text} / {type: "cards", recipes: [{id, name, cuisine, summary, ingredientsText}]}
 // ---------------------------------------------------------------------------
 const ChatLog = (() => {
     const KEY = "recipeChatLog";
@@ -78,6 +78,7 @@ const ChatLog = (() => {
                     id: r.id,
                     name: r.name,
                     cuisine: r.cuisine,
+                    summary: r.summary || null, // 한 줄 소개 (같은 이름의 레시피 구분용)
                     ingredientsText: ingredientsText(r),
                 })),
             });
@@ -282,8 +283,10 @@ const RecipeJobs = (() => {
 
     // ---------- 다른 스크립트에서 쓰는 함수 ----------
     // 레시피 이름으로 외부 찾기 시작 (이미 DB에 있었으면 바로 status "done")
-    function start(query) {
-        return startJob(`/recipes/fetch-jobs?q=${encodeURIComponent(query)}`, { method: "POST" }, "레시피 찾기를 시작하지 못했어요.");
+    // another=true: 이미 저장된 레시피 말고 다른 레시피를 찾음
+    function start(query, another = false) {
+        const url = `/recipes/fetch-jobs?q=${encodeURIComponent(query)}${another ? "&another=true" : ""}`;
+        return startJob(url, { method: "POST" }, "레시피 찾기를 시작하지 못했어요.");
     }
 
     // AI 채팅 질문 시작

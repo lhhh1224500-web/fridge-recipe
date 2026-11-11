@@ -137,10 +137,11 @@ def _already_saved(image_url, is_saved) -> dict | None:
     return None
 
 
-def find_from_mfds(dish: str, is_saved=None) -> dict | None:
+def find_from_mfds(dish: str, is_saved=None, avoid=None) -> dict | None:
     """
     식약처에서 요리 이름으로 검색. 찾으면 등록용 데이터, 없으면 None.
     is_saved(사진주소) -> True 면 이미 저장된 원본이라 {"already_saved": True, ...}만 돌려줌.
+    avoid: 웹 검색에서만 씀 (식약처는 같은 이름의 레시피가 하나라서 is_saved로 충분)
     """
     if not mfds.FOODSAFETYKOREA_API_KEY:
         logger.info("FOODSAFETYKOREA_API_KEY 없음 - 식약처 검색 건너뜀")
@@ -192,11 +193,12 @@ def _to_english_dish_name(dish: str) -> str | None:
     return name or None
 
 
-def find_from_mealdb(dish: str, is_saved=None) -> dict | None:
+def find_from_mealdb(dish: str, is_saved=None, avoid=None) -> dict | None:
     """
     TheMealDB에서 요리 이름으로 검색. 찾으면 한국어로 바꾼 등록용 데이터, 없으면 None.
     is_saved(사진주소) -> True 면 이미 저장된 원본이라 {"already_saved": True, ...}만 돌려줌.
     (번역할 때마다 이름이 '에그롤', '춘권'처럼 달라져서 이름만으로는 중복을 못 막음)
+    avoid: 웹 검색에서만 씀
     """
     english = _to_english_dish_name(dish)
     if not english:
@@ -266,6 +268,7 @@ _WEB_INSTRUCTIONS = """너는 레시피 조사 도우미다. 웹 검색으로 �
 - 재료와 분량은 참고한 레시피의 실제 내용을 따르고, 조리 단계에 나오는 재료는 하나도 빠짐없이 재료에 넣어라.
 
 아래 형식으로 써라.
+한줄 소개: (이 레시피만의 특징을 20자 안팎으로. 예: 목살과 멸치육수로 깊은 맛)
 요리 종류: (한식/중식/일식/양식/기타)
 인분: (숫자)
 조리 시간: (분)
@@ -281,14 +284,38 @@ _TO_JSON_PROMPT = """아래는 '{dish}' 레시피를 정리한 글이다. 이 �
 단계 앞에 번호(1. 2.)는 붙이지 마라.
 
 형식:
-{{"found": true, "cuisine": "한식/중식/일식/양식/기타 중 하나", "servings": 숫자 또는 null,
+{{"found": true, "summary": "한줄 소개 그대로", "cuisine": "한식/중식/일식/양식/기타 중 하나", "servings": 숫자 또는 null,
  "cook_time_minutes": 숫자 또는 null, "ingredients_text": "이름 분량단위를 쉼표로 이어서",
  "steps": ["단계1", "단계2", ...]}}
 글이 '찾을 수 없음'이거나 레시피가 아니면 {{"found": false}} 만 써라."""
 
 
-def _ask_web(dish: str):
-    """OpenAI 웹 검색 호출 -> 응답 그대로 (테스트에서 이 함수만 바꿔 끼우면 됨)"""
+def _avoid_note(avoid: dict | None) -> str:
+    """
+    '다른 레시피'를 찾을 때 지시문에 덧붙일 말.
+    avoid = {"ingredients": [["돼지고기", "김치", ...], ...], "urls": ["https://...", ...]}
+    """
+    if not avoid:
+        return ""
+    lines = [
+        "",
+        "[중요] 이 요리의 레시피가 이미 저장돼 있다. 사용자는 그것과 다른 레시피를 원한다.",
+        "- 아래 저장된 레시피와 주재료나 조리 방식(육수, 볶는 순서, 양념 등)이 눈에 띄게 다른 레시피를 골라라.",
+        "- 그래도 요리 이름은 같은 요리여야 한다 (다른 요리로 바꾸지 마라).",
+    ]
+    for i, names in enumerate(avoid.get("ingredients") or [], start=1):
+        lines.append(f"- 저장된 레시피 {i}의 재료: {', '.join(names)}")
+    urls = avoid.get("urls") or []
+    if urls:
+        lines.append("- 이미 참고한 글이라 쓰지 말 것: " + ", ".join(urls))
+    return "\n".join(lines)
+
+
+def _ask_web(dish: str, avoid: dict | None = None):
+    """
+    OpenAI 웹 검색 호출 -> 응답 그대로 (테스트에서 이 함수만 바꿔 끼우면 됨)
+    avoid가 있으면 '이미 저장된 레시피와 다른 레시피'를 찾게 지시함
+    """
     from openai import OpenAI, BadRequestError
 
     client = OpenAI(api_key=mealdb.OPENAI_API_KEY, timeout=180)
@@ -305,7 +332,7 @@ def _ask_web(dish: str):
                 model=WEB_SEARCH_MODEL,
                 tools=[{"type": tool}],
                 tool_choice="required",  # 검색을 건너뛰지 말고 꼭 하게
-                instructions=_WEB_INSTRUCTIONS,
+                instructions=_WEB_INSTRUCTIONS + _avoid_note(avoid),
                 input=f"{dish} 레시피",  # 검색어로 쓰일 짧은 말
                 **options,
             )
@@ -391,7 +418,7 @@ def _page_title(url: str) -> str | None:
     return None
 
 
-def verified_source_links(dish: str, candidates: list[tuple[str, str, bool]]) -> list[dict]:
+def verified_source_links(dish: str, candidates: list[tuple[str, str, bool]], skip_urls=None) -> list[dict]:
     """
     후보 주소를 직접 열어 보고, 제목에 요리 이름이 들어 있는 페이지만 남김.
     (AI가 김치찌개 출처로 부추전 페이지를 주는 일을 막음)
@@ -399,6 +426,8 @@ def verified_source_links(dish: str, candidates: list[tuple[str, str, bool]]) ->
       - cited True  = 참고한 글 (AI가 답에 직접 인용, 최대 MAX_CITED_LINKS개)
       - cited False = 함께 본 글 (검색하면서 본 글, 최대 MAX_SEEN_LINKS개)
     """
+    skip = set(skip_urls or [])  # '다른 레시피'를 찾을 때: 기존 레시피가 이미 참고한 글은 빼기
+    candidates = [c for c in candidates if c[0] not in skip]
     links = []
     limits = {True: MAX_CITED_LINKS, False: MAX_SEEN_LINKS}
     counts = {True: 0, False: 0}
@@ -443,16 +472,17 @@ def _to_int(value) -> int | None:
     return number if number > 0 else None
 
 
-def find_from_web(dish: str, is_saved=None) -> dict | None:
+def find_from_web(dish: str, is_saved=None, avoid=None) -> dict | None:
     """
     인터넷에서 요리 이름으로 레시피를 찾음. 찾으면 등록용 데이터, 없으면 None.
     (AI가 여러 글을 참고해 새로 정리한 것이라 '같은 원본' 개념이 없음 -> is_saved는 쓰지 않음)
+    avoid: '다른 레시피'를 찾을 때 이미 저장된 레시피의 재료/참고 글 -> 그것과 다른 레시피를 찾게 함
     """
     if not mealdb.OPENAI_API_KEY:
         logger.info("OPENAI_API_KEY 없음 - 웹 검색 건너뜀")
         return None
 
-    response = _ask_web(dish)                       # 1단계: 검색해서 글로 정리
+    response = _ask_web(dish, avoid)                # 1단계: 검색해서 글로 정리
     text = getattr(response, "output_text", "") or ""
     data = _web_text_to_json(dish, text)            # 2단계: 글 -> JSON
     # "1. 돼지고기를 썬다" -> "돼지고기를 썬다" (화면이 번호를 따로 붙이므로)
@@ -475,11 +505,12 @@ def find_from_web(dish: str, is_saved=None) -> dict | None:
     steps = [{"step_number": n, "text": t, "image_url": None} for n, t in enumerate(steps_text, start=1)]
 
     candidates = _searched_urls(response)
-    links = verified_source_links(dish, candidates)
+    links = verified_source_links(dish, candidates, skip_urls=(avoid or {}).get("urls"))
     logger.info(f"웹 검색 '{dish}': 출처 후보 {len(candidates)}개 중 {len(links)}개 확인됨")
 
     payload = {
         "name": dish,  # 사용자가 찾은 이름 그대로 -> 다음엔 DB에서 바로 찾음
+        "summary": (str(data.get("summary") or "").strip()[:200]) or None,
         "cuisine": data.get("cuisine") or None,
         "instructions": "\n".join(f"{s['step_number']}. {s['text']}" for s in steps),
         "steps": steps,

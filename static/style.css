@@ -436,7 +436,6 @@ button:disabled {
     min-height: 20px;
     margin: 10px 0 0;
 }
-
 /* ---------- 보유 재료 목록: 여는 버튼 ---------- */
 .pantry-card { padding: 0; overflow: hidden; }
 .pantry-toggle {
@@ -848,3 +847,101 @@ button:disabled {
     font-weight: 500;
 }
 .rc-clear:hover { background: #f5f5f5; color: #555; }
+
+/* ---------- 같은 요리의 다른 레시피 ---------- */
+/* 레시피 카드의 한 줄 소개 (같은 이름의 레시피가 여러 개일 때 구분용) */
+.recipe-summary {
+    margin: 0 0 6px;
+    font-size: 13px;
+    color: #ff5c1f;
+    font-weight: 600;
+}
+/* "🔄 다른 '김치찌개' 레시피 찾기" 버튼 */
+.another-btn {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+    padding: 10px;
+    background: #fff;
+    color: #ff5c1f;
+    border: 1px dashed #ffb899;
+    border-radius: 10px;
+    font-size: 14px;
+}
+.another-btn:hover { background: #fff3ed; color: #ff5c1f; }
+
+/* ---------- 로그인 ---------- */
+/* 위쪽 줄 오른쪽: "닉네임님 로그아웃" / "로그인" */
+.topbar-user {
+    position: absolute;
+    right: 12px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 40%;
+    font-size: 13px;
+}
+.topbar-name {
+    color: #555;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.logout-form { display: inline; margin: 0; }
+.topbar-link {
+    padding: 4px 6px;
+    background: none;
+    color: #ff5c1f;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+.topbar-link:hover { background: #fff3ed; color: #ff5c1f; }
+/* 휴대폰처럼 좁은 화면에서는 닉네임을 숨겨서 가운데 로고와 겹치지 않게 */
+@media (max-width: 480px) {
+    .topbar-name { display: none; }
+}
+
+/* 로그인 / 회원가입 화면 */
+.auth-card h1 { margin-top: 0; }
+.auth-form { flex-direction: column; gap: 10px; }
+.auth-form .field { flex: none; width: 100%; font-size: 13px; color: #555; }
+.auth-form .field input { padding: 12px; font-size: 15px; }
+.auth-submit { width: 100%; padding: 12px; margin-top: 4px; font-size: 15px; }
+.auth-error {
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    background: #fdecea;
+    color: #d9534f;
+    border-radius: 8px;
+    font-size: 14px;
+}
+.auth-switch { margin: 14px 0 0; text-align: center; font-size: 14px; color: #666; }
+.auth-switch a { color: #ff5c1f; font-weight: 700; }
+
+/* "로그인하면 ~할 수 있어요" 안내 */
+.login-needed {
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    background: #f7f7f5;
+    border-radius: 8px;
+    font-size: 14px;
+    color: #666;
+}
+.login-needed a { color: #ff5c1f; font-weight: 700; }
+
+/* 레시피 상세: 삭제 버튼 (찾아온 사람/관리자에게만 보임) */
+.recipe-delete-btn {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+    padding: 12px;
+    background: #fff;
+    color: #d9534f;
+    border: 1px solid #f3c6c4;
+    border-radius: 10px;
+    font-size: 14px;
+}
+.recipe-delete-btn:hover { background: #fdecea; color: #d9534f; }
+#recipe-delete-msg:empty { display: none; }

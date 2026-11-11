@@ -6,14 +6,22 @@
 <section class="card">
     <div class="rc-head">
         <h2>💬 AI에게 물어보기</h2>
+        {% if request.session.get("user") %}
         <button type="button" id="rc-clear" class="rc-clear">대화 지우기</button>
+        {% endif %}
     </div>
-    <p class="hint">예: "채소 안 들어간 요리 찾아줘", "부대찌개 레시피 알려줘"</p>
+    {% if request.session.get("user") %}
+    <p class="hint">예: "채소 안 들어간 요리 찾아줘", "부대찌개 레시피 알려줘", "다른 레시피 찾아줘"</p>
     <div id="rc-log" class="rc-log"></div>
     <form id="rc-form">
         <input type="text" id="rc-input" placeholder="어떤 요리를 찾고 있나요?" autocomplete="off">
         <button type="submit" id="rc-send">전송</button>
     </form>
+    {% else %}
+    <p class="login-needed">
+        AI에게 물어보려면 <a href="/login?next=/recipes-page">로그인</a>이 필요해요.
+    </p>
+    {% endif %}
 </section>
 
 <section class="card">
@@ -28,8 +36,14 @@
 
 <section class="card">
     <h2>내 냉장고 재료로 추천받기</h2>
+    {% if request.session.get("user") %}
     <button id="recommend-btn">추천받기</button>
     <div id="recommend-results"></div>
+    {% else %}
+    <p class="login-needed">
+        <a href="/login?next=/recipes-page">로그인</a>하면 내 냉장고 재료로 만들 수 있는 레시피를 추천해 드려요.
+    </p>
+    {% endif %}
 </section>
 
 <div id="recipe-modal" class="modal-overlay hidden">
@@ -39,5 +53,5 @@
     </div>
 </div>
 
-<script src="/static/recipes.js?v=9"></script>
+<script src="/static/recipes.js?v=11"></script>
 {% endblock %}

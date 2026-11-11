@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ "회원가입" if mode == "signup" else "로그인" }}{% endblock %}
+{% block content %}
+<section class="card auth-card">
+    {% if mode == "signup" %}
+    <h1>회원가입</h1>
+    <p class="hint">가입하면 내 냉장고를 저장하고, AI에게 레시피를 물어볼 수 있어요.</p>
+    {% else %}
+    <h1>로그인</h1>
+    <p class="hint">레시피 보기는 로그인 없이도 돼요. 냉장고와 AI 기능은 로그인이 필요해요.</p>
+    {% endif %}
+
+    {% if error %}<p class="auth-error">{{ error }}</p>{% endif %}
+
+    <form method="post" action="{{ '/auth/signup' if mode == 'signup' else '/auth/login' }}" class="auth-form">
+        <input type="hidden" name="next" value="{{ next }}">
+        <label class="field">
+            <span>아이디</span>
+            <input type="text" name="username" value="{{ values.username or '' }}" required
+                   autocomplete="username" autocapitalize="none" spellcheck="false"
+                   {% if mode == "signup" %}placeholder="영어 소문자, 숫자, _ (3~20자)"{% endif %}>
+        </label>
+        <label class="field">
+            <span>비밀번호</span>
+            <input type="password" name="password" required
+                   autocomplete="{{ 'new-password' if mode == 'signup' else 'current-password' }}"
+                   {% if mode == "signup" %}placeholder="6자 이상"{% endif %}>
+        </label>
+        {% if mode == "signup" %}
+        <label class="field">
+            <span>비밀번호 확인</span>
+            <input type="password" name="password2" required autocomplete="new-password">
+        </label>
+        <label class="field">
+            <span>닉네임</span>
+            <input type="text" name="nickname" value="{{ values.nickname or '' }}" required maxlength="20"
+                   placeholder="화면에 보일 이름">
+        </label>
+        {% endif %}
+        <button type="submit" class="auth-submit">{{ "가입하기" if mode == "signup" else "로그인" }}</button>
+    </form>
+
+    {% if mode == "signup" %}
+    <p class="auth-switch">이미 계정이 있나요? <a href="/login?next={{ next | urlencode }}">로그인</a></p>
+    {% else %}
+    <p class="auth-switch">처음이에요? <a href="/signup?next={{ next | urlencode }}">회원가입</a></p>
+    {% endif %}
+</section>
+{% endblock %}

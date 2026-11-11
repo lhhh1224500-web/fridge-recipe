@@ -233,8 +233,19 @@ def fill_missing_categories(db: Session, ingredients: list[models.Ingredient]) -
     db.commit()
 
 
-def seed_default_staples(db: Session) -> None:
-    """기본 양념을 '항상 있는 재료'로 표시 (처음 실행할 때 한 번만 호출됨)"""
+def seed_default_staples(db: Session, user_id: int | None = None) -> None:
+    """
+    기본 양념을 '항상 있는 재료'로 등록.
+    - user_id를 주면: 그 사용자의 '항상 있는 재료'로 (회원가입할 때)
+    - 안 주면: 예전 방식(재료 자체에 표시). 서버를 처음 켤 때 한 번만 호출됨
+    """
+    have: set[int] = set()
+    if user_id is not None:
+        have = {
+            iid for (iid,) in db.execute(
+                select(models.UserStaple.ingredient_id).where(models.UserStaple.user_id == user_id)
+            ).all()
+        }
     for raw in DEFAULT_STAPLES:
         name = canonicalize(raw)
         ingredient = db.execute(
@@ -244,7 +255,12 @@ def seed_default_staples(db: Session) -> None:
             # 여기선 AI 이름 통일을 거치지 않고 바로 만듦 (서버 시작이 느려지지 않게)
             ingredient = models.Ingredient(name=name, category=classify_by_dictionary(name))
             db.add(ingredient)
-        ingredient.is_staple = True
+            db.flush()  # ingredient.id 확보
+        if user_id is None:
+            ingredient.is_staple = True
+        elif ingredient.id not in have:
+            db.add(models.UserStaple(user_id=user_id, ingredient_id=ingredient.id))
+            have.add(ingredient.id)
     db.commit()
 
 

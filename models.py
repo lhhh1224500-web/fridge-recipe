@@ -1,9 +1,34 @@
 import json
 
-from sqlalchemy import Column, Integer, String, Float, ForeignKey, Text, Boolean, Date
+from datetime import datetime
+
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, Text, Boolean, Date, DateTime, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from database import Base
+
+
+class User(Base):
+    """회원 (아이디 + 비밀번호 로그인)"""
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(30), unique=True, nullable=False, index=True)  # 로그인 아이디 (영문 소문자/숫자/_)
+    password_hash = Column(String(200), nullable=False)  # 비밀번호는 그대로 저장하지 않고 해시만 저장
+    nickname = Column(String(30), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class UserStaple(Base):
+    """사용자별 '항상 있는 재료' (소금, 간장 ...) -> 레시피 추천에서 부족한 재료로 세지 않음"""
+    __tablename__ = "user_staples"
+    __table_args__ = (UniqueConstraint("user_id", "ingredient_id", name="uq_user_staple"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    ingredient_id = Column(Integer, ForeignKey("ingredients.id"), nullable=False)
+
+    ingredient = relationship("Ingredient")
 
 
 class Ingredient(Base):
@@ -14,7 +39,8 @@ class Ingredient(Base):
     name = Column(String(100), unique=True, nullable=False, index=True)
     # 보유 재료 목록에서 묶어 보여줄 분류 (채소, 고기 ...). 비어 있으면 아직 분류 전.
     category = Column(String(30), nullable=True, index=True)
-    # True면 '항상 집에 있는 기본 양념' (소금, 간장 ...) -> 레시피 추천에서 부족한 재료로 세지 않음
+    # (예전 방식) 로그인 전에 쓰던 '항상 있는 재료' 표시. 지금은 사용자별 UserStaple을 씀.
+    # 처음 가입한 사람에게 이 표시를 옮겨 줄 때만 사용
     is_staple = Column(Boolean, nullable=False, default=False, server_default="0")
 
     recipe_links = relationship("RecipeIngredient", back_populates="ingredient")
@@ -51,6 +77,11 @@ class Recipe(Base):
     # 인터넷에서 찾아온 레시피가 참고한 글 목록(JSON 문자열): [{"url": "...", "title": "..."}, ...]
     # 서버가 페이지를 직접 열어서 제목에 요리 이름이 있는지 확인한 것만 저장됨
     source_links_json = Column(Text, nullable=True)
+    # 한 줄 소개 (같은 이름의 레시피가 여러 개일 때 구분용. 예: "목살과 멸치육수로 깊은 맛")
+    summary = Column(String(200), nullable=True)
+    # 이 레시피를 '찾아온' 사용자 (외부에서 찾아 저장한 사람). 적재 스크립트로 넣은 기본 레시피는 비어 있음
+    # -> 찾아온 사람(또는 관리자)만 삭제할 수 있음
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
 
     # 1인분 기준 영양 정보
     calories = Column(Float, nullable=True)
@@ -112,6 +143,8 @@ class PantryItem(Base):
     __tablename__ = "pantry_items"
 
     id = Column(Integer, primary_key=True, index=True)
+    # 누구의 냉장고인지 (로그인 전에 넣은 재료는 비어 있음 -> 처음 가입한 사람에게 옮겨 줌)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     ingredient_id = Column(Integer, ForeignKey("ingredients.id"), nullable=False)
     quantity = Column(Float, nullable=True)
     unit = Column(String(30), nullable=True)

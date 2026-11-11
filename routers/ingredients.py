@@ -12,6 +12,7 @@ from synonyms import canonicalize
 from ingredient_resolver import find_same_ingredient
 from pantry_utils import add_to_pantry
 from categories import CATEGORIES, ensure_category
+from auth import require_user, is_admin
 
 router = APIRouter(prefix="/ingredients", tags=["ingredients"])
 
@@ -81,8 +82,10 @@ def list_aliases(db: Session = Depends(get_db)):
 
 
 @router.delete("/aliases/{alias_id}")
-def remove_alias(alias_id: int, db: Session = Depends(get_db)):
-    """잘못 합쳐진 별칭 삭제 (이후 같은 이름이 들어오면 AI가 다시 판단)"""
+def remove_alias(alias_id: int, user: models.User = Depends(require_user), db: Session = Depends(get_db)):
+    """잘못 합쳐진 별칭 삭제 (이후 같은 이름이 들어오면 AI가 다시 판단). 모두가 같이 쓰는 데이터라 관리자만"""
+    if not is_admin(user):
+        raise HTTPException(status_code=403, detail="관리자만 할 수 있어요.")
     row = db.get(models.IngredientAlias, alias_id)
     if row is None:
         raise HTTPException(status_code=404, detail="해당 별칭을 찾을 수 없습니다.")
@@ -91,20 +94,45 @@ def remove_alias(alias_id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+def user_pantry(db: Session, user_id: int) -> list[models.PantryItem]:
+    """이 사용자의 냉장고 재료 전부"""
+    stmt = select(models.PantryItem).where(models.PantryItem.user_id == user_id)
+    return db.execute(stmt).scalars().all()
+
+
+def user_staples(db: Session, user_id: int) -> list[models.Ingredient]:
+    """이 사용자의 '항상 있는 재료' (이름 순)"""
+    stmt = (
+        select(models.Ingredient)
+        .join(models.UserStaple, models.UserStaple.ingredient_id == models.Ingredient.id)
+        .where(models.UserStaple.user_id == user_id)
+        .order_by(models.Ingredient.name)
+    )
+    return db.execute(stmt).scalars().all()
+
+
+def _my_item(db: Session, item_id: int, user: models.User) -> models.PantryItem:
+    """내 냉장고의 항목만 (다른 사람 항목이면 없는 것처럼 404)"""
+    item = db.get(models.PantryItem, item_id)
+    if item is None or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="해당 항목을 찾을 수 없습니다.")
+    return item
+
+
 @router.get("/pantry", response_model=list[schemas.PantryItemOut])
-def list_pantry(db: Session = Depends(get_db)):
+def list_pantry(user: models.User = Depends(require_user), db: Session = Depends(get_db)):
     """내 냉장고에 있는 재료 목록 조회"""
-    return db.execute(select(models.PantryItem)).scalars().all()
+    return user_pantry(db, user.id)
 
 
 @router.post("/pantry", response_model=schemas.PantryItemOut)
-def add_pantry_item(item: schemas.PantryItemCreate, db: Session = Depends(get_db)):
+def add_pantry_item(item: schemas.PantryItemCreate, user: models.User = Depends(require_user), db: Session = Depends(get_db)):
     """
     내 냉장고에 재료 추가.
     같은 재료가 이미 있으면 새 줄을 만들지 않고 수량을 더함 (계란 3개 + 2개 -> 계란 5개).
     """
     ingredient = get_or_create_ingredient(db, item.ingredient_name)
-    return add_to_pantry(db, ingredient.id, item.quantity, item.unit, item.expires_on)
+    return add_to_pantry(db, ingredient.id, item.quantity, item.unit, item.expires_on, user_id=user.id)
 
 
 class PantryItemUpdate(BaseModel):
@@ -116,14 +144,13 @@ class PantryItemUpdate(BaseModel):
 
 
 @router.patch("/pantry/{item_id}")
-def update_pantry_item(item_id: int, payload: PantryItemUpdate, db: Session = Depends(get_db)):
+def update_pantry_item(item_id: int, payload: PantryItemUpdate, user: models.User = Depends(require_user),
+                       db: Session = Depends(get_db)):
     """
     실제 남은 양이나 카테고리를 직접 고침. (DB엔 계란 3개인데 실제로는 2개일 때)
     수량을 0 이하로 고치면 다 쓴 것으로 보고 냉장고에서 뺌.
     """
-    item = db.get(models.PantryItem, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="해당 항목을 찾을 수 없습니다.")
+    item = _my_item(db, item_id, user)
 
     if payload.category is not None:
         if payload.category not in CATEGORIES:
@@ -163,46 +190,49 @@ class StapleCreate(BaseModel):
 
 
 @router.get("/staples")
-def list_staples(db: Session = Depends(get_db)):
-    """'항상 있는 재료' 목록 (레시피 추천에서 부족한 재료로 세지 않음)"""
-    rows = db.execute(
-        select(models.Ingredient)
-        .where(models.Ingredient.is_staple.is_(True))
-        .order_by(models.Ingredient.name)
-    ).scalars().all()
-    return [{"id": r.id, "name": r.name} for r in rows]
+def list_staples(user: models.User = Depends(require_user), db: Session = Depends(get_db)):
+    """내 '항상 있는 재료' 목록 (레시피 추천에서 부족한 재료로 세지 않음)"""
+    return [{"id": r.id, "name": r.name} for r in user_staples(db, user.id)]
 
 
 @router.post("/staples")
-def add_staple(payload: StapleCreate, db: Session = Depends(get_db)):
-    """'항상 있는 재료'에 추가 (달걀 -> 계란처럼 이름은 자동 통일)"""
+def add_staple(payload: StapleCreate, user: models.User = Depends(require_user), db: Session = Depends(get_db)):
+    """내 '항상 있는 재료'에 추가 (달걀 -> 계란처럼 이름은 자동 통일)"""
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="재료 이름을 입력해 주세요.")
     ingredient = get_or_create_ingredient(db, name)
     ensure_category(db, ingredient)
-    ingredient.is_staple = True
+    exists = db.execute(
+        select(models.UserStaple).where(
+            models.UserStaple.user_id == user.id, models.UserStaple.ingredient_id == ingredient.id
+        )
+    ).scalar_one_or_none()
+    if exists is None:
+        db.add(models.UserStaple(user_id=user.id, ingredient_id=ingredient.id))
     db.commit()
     return {"ok": True, "id": ingredient.id, "name": ingredient.name}
 
 
 @router.delete("/staples/{ingredient_id}")
-def remove_staple(ingredient_id: int, db: Session = Depends(get_db)):
-    """'항상 있는 재료'에서 빼기 (재료 자체는 지우지 않음)"""
-    ingredient = db.get(models.Ingredient, ingredient_id)
-    if ingredient is None:
+def remove_staple(ingredient_id: int, user: models.User = Depends(require_user), db: Session = Depends(get_db)):
+    """내 '항상 있는 재료'에서 빼기 (재료 자체는 지우지 않음)"""
+    row = db.execute(
+        select(models.UserStaple).where(
+            models.UserStaple.user_id == user.id, models.UserStaple.ingredient_id == ingredient_id
+        )
+    ).scalar_one_or_none()
+    if row is None:
         raise HTTPException(status_code=404, detail="해당 재료를 찾을 수 없습니다.")
-    ingredient.is_staple = False
+    db.delete(row)
     db.commit()
     return {"ok": True}
 
 
 @router.delete("/pantry/{item_id}")
-def remove_pantry_item(item_id: int, db: Session = Depends(get_db)):
+def remove_pantry_item(item_id: int, user: models.User = Depends(require_user), db: Session = Depends(get_db)):
     """다 써버린 재료를 냉장고 목록에서 삭제"""
-    item = db.get(models.PantryItem, item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="해당 항목을 찾을 수 없습니다.")
+    item = _my_item(db, item_id, user)
     db.delete(item)
     db.commit()
     return {"ok": True}

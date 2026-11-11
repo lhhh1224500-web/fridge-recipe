@@ -130,9 +130,12 @@ def parse_quantity(text):
     return round(amount, 2), (rest or None)
 
 
-def _rows_for(db: Session, ingredient_id: int):
-    """이 재료로 등록된 냉장고 줄들을 모두 가져옴"""
-    stmt = select(models.PantryItem).where(models.PantryItem.ingredient_id == ingredient_id)
+def _rows_for(db: Session, ingredient_id: int, user_id: int | None):
+    """이 사용자의 냉장고에서 이 재료로 등록된 줄들을 모두 가져옴"""
+    stmt = select(models.PantryItem).where(
+        models.PantryItem.ingredient_id == ingredient_id,
+        models.PantryItem.user_id == user_id if user_id is not None else models.PantryItem.user_id.is_(None),
+    )
     return db.execute(stmt).scalars().all()
 
 
@@ -151,9 +154,10 @@ def _save(db: Session, row):
     return row
 
 
-def add_to_pantry(db: Session, ingredient_id: int, quantity=None, unit=None, expires_on: date | None = None):
+def add_to_pantry(db: Session, ingredient_id: int, quantity=None, unit=None, expires_on: date | None = None,
+                  user_id: int | None = None):
     """
-    냉장고에 재료를 넣음. 같은 재료가 이미 있으면 새 줄을 만들지 않고 수량을 더함.
+    user_id 사용자의 냉장고에 재료를 넣음. 같은 재료가 이미 있으면 새 줄을 만들지 않고 수량을 더함.
     - 수량 없이 넣으면(예: "대파 있어"): 이미 있는 줄은 그대로 두고, 없을 때만 새로 만듦
     - 단위가 달라도 환산할 수 있으면 합침 (계란 3개 + 계란 100g -> 계란 5개)
     - 환산할 수 없으면(예: 대파 1단 + 대파 큰술): 별도 줄로 둠
@@ -166,7 +170,7 @@ def add_to_pantry(db: Session, ingredient_id: int, quantity=None, unit=None, exp
     today = date.today()
     new_expiry = expires_on or default_expiry(ingredient.category if ingredient else None, today)
 
-    rows = _rows_for(db, ingredient_id)
+    rows = _rows_for(db, ingredient_id, user_id)
     unit = (unit or "").strip() or None
     if quantity is not None and quantity <= 0:
         quantity = None
@@ -180,7 +184,7 @@ def add_to_pantry(db: Session, ingredient_id: int, quantity=None, unit=None, exp
                 row.expires_on = new_expiry
             return _save(db, row)
         item = models.PantryItem(
-            ingredient_id=ingredient_id, quantity=None, unit=None,
+            user_id=user_id, ingredient_id=ingredient_id, quantity=None, unit=None,
             added_on=today, expires_on=new_expiry,
         )
         db.add(item)
@@ -223,16 +227,16 @@ def add_to_pantry(db: Session, ingredient_id: int, quantity=None, unit=None, exp
 
     # 4) 없으면 새 줄
     item = models.PantryItem(
-        ingredient_id=ingredient_id, quantity=quantity, unit=unit,
+        user_id=user_id, ingredient_id=ingredient_id, quantity=quantity, unit=unit,
         added_on=today, expires_on=new_expiry,
     )
     db.add(item)
     return _save(db, item)
 
 
-def consume_from_pantry(db: Session, ingredient_id: int, amount, unit):
+def consume_from_pantry(db: Session, ingredient_id: int, amount, unit, user_id: int | None = None):
     """
-    레시피가 쓰는 양(amount, unit)만큼 냉장고에서 줄임. (commit은 호출한 쪽에서)
+    레시피가 쓰는 양(amount, unit)만큼 user_id 사용자의 냉장고에서 줄임. (commit은 호출한 쪽에서)
 
     반환값의 status:
       "no_stock"      냉장고에 없는 재료
@@ -241,7 +245,7 @@ def consume_from_pantry(db: Session, ingredient_id: int, amount, unit):
       "removed"       다 써서 냉장고에서 뺌
       "unit_mismatch" 단위가 달라 계산할 수 없어서 손대지 않음
     """
-    rows = _rows_for(db, ingredient_id)
+    rows = _rows_for(db, ingredient_id, user_id)
     if not rows:
         return {"status": "no_stock"}
     if amount is None or amount <= 0:

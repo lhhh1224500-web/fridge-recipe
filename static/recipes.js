@@ -2,6 +2,22 @@
 
 const CONFIRMED_KEY = "confirmedRecipeId";
 
+// 로그인한 사람 (base.html이 넣어 줌). 로그인 안 했으면 null
+function currentUser() {
+    return window.APP_USER || null;
+}
+
+// "로그인하면 ~할 수 있어요" 안내 줄 (로그인 링크 포함)
+function makeLoginNeeded(text) {
+    const p = document.createElement("p");
+    p.className = "login-needed";
+    const link = document.createElement("a");
+    link.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+    link.textContent = "로그인";
+    p.append(link, `하면 ${text}`);
+    return p;
+}
+
 function renderIngredientsText(ingredients) {
     return ingredients
         .map((i) => {
@@ -15,11 +31,12 @@ function renderIngredientsText(ingredients) {
 }
 
 // ---------------------------------------------------------------------------
-// 외부(식약처 -> TheMealDB -> 웹 검색)에서 레시피 찾아오기
+// 외부(식약처 -> TheMealDB)에서 레시피 찾아오기 (검색과 AI 채팅이 같이 씀)
 // 서버가 뒤에서 찾기 때문에 다른 화면으로 가도 계속 찾음 (search-jobs.js)
 // ---------------------------------------------------------------------------
-async function findExternally(query) {
-    const job = await RecipeJobs.start(query);
+// another=true: 이미 저장된 레시피 말고 다른 레시피를 찾음
+async function findExternally(query, another = false) {
+    const job = await RecipeJobs.start(query, another);
     if (job.status === "done") return job; // 이미 저장돼 있던 경우
     return RecipeJobs.wait(job.job_id);
 }
@@ -28,16 +45,39 @@ async function findExternally(query) {
 function makeRecipeCard(r) {
     const card = document.createElement("div");
     card.className = "recipe-item";
+    card.dataset.recipeId = r.id; // 레시피를 지우면 화면에서도 같이 없애려고
     card.addEventListener("click", () => showRecipeDetail(r.id));
 
     const title = document.createElement("h3");
     title.textContent = `${r.name}${r.cuisine ? ` (${r.cuisine})` : ""}`;
+    card.appendChild(title);
+
+    // 한 줄 소개: 같은 이름의 레시피가 여러 개일 때 구분용
+    if (r.summary) {
+        const summary = document.createElement("p");
+        summary.className = "recipe-summary";
+        summary.textContent = r.summary;
+        card.appendChild(summary);
+    }
 
     const ing = document.createElement("p");
     ing.textContent = `필요한 재료: ${renderIngredientsText(r.ingredients) || "정보 없음"}`;
-
-    card.append(title, ing);
+    card.appendChild(ing);
     return card;
+}
+
+// "🔄 다른 레시피 찾기" 버튼: 저장된 레시피가 마음에 안 들 때 다른 레시피를 새로 찾아옴
+function makeAnotherButton(container, query) {
+    if (!currentUser()) return makeLoginNeeded("다른 레시피를 찾아올 수 있어요."); // AI 요금이 들어서 로그인한 사람만
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "another-btn";
+    btn.textContent = `🔄 다른 '${query}' 레시피 찾기`;
+    btn.addEventListener("click", () => {
+        btn.remove(); // 한 번 누르면 찾는 동안은 숨김 (결과 아래에 다시 생김)
+        showExternalSearch(container, query, { another: true });
+    });
+    return btn;
 }
 
 // 검색 진행 상황 한 줄 ("😢 없어요", "🔍 찾는 중...", "✅ 찾았어요" 등)
@@ -51,7 +91,8 @@ function addStatusLine(container, text, kind) {
 
 // 검색 결과 영역에 "찾는 중" 묶음을 만들고, 끝나면 결과로 바꿈
 // similar: 이름이 비슷한 저장된 레시피 (기본 김치찌개를 찾는 동안 완자김치찌개를 아래에 보여줌)
-async function showExternalSearch(container, query, { missLine, jobId, similar = [] } = {}) {
+// another: true면 이미 저장된 레시피 말고 다른 레시피를 찾음
+async function showExternalSearch(container, query, { missLine, jobId, similar = [], another = false } = {}) {
     const status = document.createElement("div");
     status.className = "search-status";
     const found = document.createElement("div"); // 찾은 레시피 카드가 들어갈 자리
@@ -67,16 +108,29 @@ async function showExternalSearch(container, query, { missLine, jobId, similar =
     }
 
     if (missLine) addStatusLine(status, missLine, "miss");
-    const loading = addStatusLine(status, `🔍 '${query}' 레시피를 다른 곳에서 찾아보는 중이에요`, "loading");
+
+    // 외부에서 찾기는 AI 요금이 들어서 로그인한 사람만 (진행 중인 작업을 이어 보는 건 괜찮음)
+    if (!currentUser() && !jobId) {
+        status.appendChild(makeLoginNeeded("인터넷에서 찾아서 저장해 드려요."));
+        return;
+    }
+
+    const loading = addStatusLine(
+        status,
+        another
+            ? `🔍 저장된 것과 다른 '${query}' 레시피를 찾아보는 중이에요`
+            : `🔍 '${query}' 레시피를 다른 곳에서 찾아보는 중이에요`,
+        "loading"
+    );
     const tip = addStatusLine(
         status,
-        "식품안전나라 → TheMealDB → 인터넷 순서로 찾아요. 1~2분 정도 걸릴 수 있어요. 다른 화면으로 가도 계속 찾고, 다 찾으면 알려 드려요.",
+        "식품안전나라 → TheMealDB → 인터넷 순서로 찾아요. 1분 정도 걸릴 수 있어요. 다른 화면으로 가도 계속 찾고, 다 찾으면 알려 드려요.",
         "tip"
     );
 
     let result;
     try {
-        result = jobId ? await RecipeJobs.wait(jobId) : await findExternally(query);
+        result = jobId ? await RecipeJobs.wait(jobId) : await findExternally(query, another);
     } catch (err) {
         loading.remove();
         tip.remove();
@@ -95,6 +149,7 @@ async function showExternalSearch(container, query, { missLine, jobId, similar =
     if (result.found) {
         addStatusLine(status, `✅ ${result.message}`, "ok");
         result.recipes.forEach((r) => found.appendChild(makeRecipeCard(r)));
+        found.appendChild(makeAnotherButton(found, query)); // 이것도 마음에 안 들면 또 찾을 수 있게
     } else {
         addStatusLine(status, `❌ ${result.message}`, "fail");
     }
@@ -102,8 +157,8 @@ async function showExternalSearch(container, query, { missLine, jobId, similar =
 
 // ---------------------------------------------------------------------------
 // 레시피 이름으로 검색 ("부대찌개", "부대찌개 레시피 알려줘" 둘 다 됨)
-// 1) 우리 DB에서 이름이 정확히 같은 레시피 -> 있으면 바로 보여줌
-// 2) 없으면 "없어요" + "찾는 중..." 표시 후 서버가 외부에서 찾아서 저장 (비슷한 레시피는 아래에 같이)
+// 1) 우리 DB 검색 -> 있으면 바로 보여줌
+// 2) 없으면 "없어요" + "찾는 중..." 표시 후 서버가 외부에서 찾아서 저장
 // 3) 외부에도 없으면 "찾을 수 없어요"
 // ---------------------------------------------------------------------------
 document.getElementById("search-form").addEventListener("submit", async (e) => {
@@ -125,6 +180,7 @@ document.getElementById("search-form").addEventListener("submit", async (e) => {
 
         if (data.recipes.length > 0) {
             data.recipes.forEach((r) => container.appendChild(makeRecipeCard(r)));
+            container.appendChild(makeAnotherButton(container, data.query));
             return;
         }
 
@@ -142,7 +198,7 @@ document.getElementById("search-form").addEventListener("submit", async (e) => {
     }
 });
 
-// 화면에 다시 들어왔을 때: 아직 찾는 중인 이름 검색이 있으면 이어서 보여줌
+// 화면에 다시 들어왔을 때: 아직 찾는 중인 작업이 있으면 이어서 보여줌
 function resumePendingSearches() {
     const jobs = RecipeJobs.pending("search");
     if (jobs.length === 0) return;
@@ -156,7 +212,7 @@ function openRecipeFromUrl() {
     if (id > 0) showRecipeDetail(id);
 }
 
-document.getElementById("recommend-btn").addEventListener("click", async () => {
+document.getElementById("recommend-btn")?.addEventListener("click", async () => {
     const res = await fetch("/recipes/");
     const container = document.getElementById("recommend-results");
     container.innerHTML = "";
@@ -179,7 +235,7 @@ document.getElementById("recommend-btn").addEventListener("click", async () => {
             ? `<p class="missing">부족한 재료: ${m.missing_ingredients.join(", ")}</p>`
             : `<p class="ok">모든 재료를 가지고 있어요!</p>`;
         container.innerHTML += `
-            <div class="recipe-item" onclick="showRecipeDetail(${m.recipe.id})">
+            <div class="recipe-item" data-recipe-id="${m.recipe.id}" onclick="showRecipeDetail(${m.recipe.id})">
                 <h3>${m.recipe.name}</h3>
                 <p>매칭: ${m.matched_count} / ${m.total_count}</p>
                 ${missingHtml}
@@ -254,6 +310,34 @@ function renderSourceHtml(recipe) {
     return "";
 }
 
+// ---------------------------------------------------------------------------
+// 레시피 삭제: 그 레시피를 찾아온 사람 또는 관리자만
+// ---------------------------------------------------------------------------
+function canDeleteRecipe(recipe) {
+    const user = currentUser();
+    if (!user) return false;
+    return Boolean(user.is_admin) || (recipe.created_by != null && recipe.created_by === user.id);
+}
+
+async function deleteRecipe(recipeId) {
+    if (!confirm("이 레시피를 지울까요?\n다른 사람에게서도 사라져요.")) return;
+    const msg = document.getElementById("recipe-delete-msg");
+    try {
+        const res = await fetch(`/recipes/${recipeId}`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `지우지 못했어요. (${res.status})`);
+    } catch (err) {
+        if (msg) msg.textContent = `⚠️ ${err.message}`;
+        return;
+    }
+    closeRecipeModal();
+    // 화면에 보이던 카드도 없앰 (검색 결과, 추천, 채팅 카드)
+    document.querySelectorAll(`[data-recipe-id="${recipeId}"]`).forEach((el) => el.remove());
+    try {
+        if (localStorage.getItem(CONFIRMED_KEY) === String(recipeId)) localStorage.removeItem(CONFIRMED_KEY);
+    } catch (err) {}
+}
+
 // 레시피 확정: 기존에 확정한 레시피는 덮어쓰고, 새 레시피를 저장한 뒤 요리 모드로 이동
 function confirmRecipe(recipeId) {
     localStorage.setItem(CONFIRMED_KEY, String(recipeId));
@@ -285,6 +369,7 @@ async function showRecipeDetail(recipeId) {
         body.innerHTML = `
             ${recipe.image_url ? `<img src="${recipe.image_url}" class="modal-image" alt="${recipe.name}">` : ""}
             <h2>${recipe.name} ${recipe.cuisine ? `<span class="modal-cuisine">${recipe.cuisine}</span>` : ""}</h2>
+            ${recipe.summary ? `<p class="recipe-summary">${escapeHtml(recipe.summary)}</p>` : ""}
             ${renderSourceHtml(recipe)}
             <h3>필요한 재료</h3>
             <p class="modal-ingredients">${ingredientsHtml || "정보 없음"}</p>
@@ -292,6 +377,9 @@ async function showRecipeDetail(recipeId) {
             <div class="step-list">${stepsHtml}</div>
             ${hasOtherConfirmed ? `<p class="hint" style="margin-top:16px;">이미 확정한 레시피가 있어요. 확정하면 새 레시피로 바뀌어요.</p>` : ""}
             <button class="confirm-btn" onclick="confirmRecipe(${recipe.id})">${isAlreadyConfirmed ? "이 레시피 보러가기 →" : "이 레시피 확정하기 →"}</button>
+            ${canDeleteRecipe(recipe) ? `
+                <button type="button" class="recipe-delete-btn" onclick="deleteRecipe(${recipe.id})">🗑 이 레시피 삭제</button>
+                <p id="recipe-delete-msg" class="status-line status-fail"></p>` : ""}
         `;
     } catch (err) {
         body.innerHTML = "레시피 정보를 불러오는 중 오류가 발생했어요.";
@@ -328,20 +416,28 @@ function rcAddBubble(role, text) {
     return div;
 }
 
-// 저장된 형태의 레시피 카드 [{id, name, cuisine, ingredientsText}]
+// 저장된 형태의 레시피 카드 [{id, name, cuisine, summary, ingredientsText}]
 function rcAddCards(recipes) {
     recipes.forEach((r) => {
         const card = document.createElement("div");
         card.className = "recipe-item rc-card";
+        card.dataset.recipeId = r.id;
         card.addEventListener("click", () => showRecipeDetail(r.id));
 
         const title = document.createElement("h3");
         title.textContent = `${r.name}${r.cuisine ? ` (${r.cuisine})` : ""}`;
+        card.appendChild(title);
+
+        if (r.summary) {
+            const summary = document.createElement("p");
+            summary.className = "recipe-summary";
+            summary.textContent = r.summary;
+            card.appendChild(summary);
+        }
 
         const ing = document.createElement("p");
         ing.textContent = `재료: ${r.ingredientsText || "정보 없음"}`;
-
-        card.append(title, ing);
+        card.appendChild(ing);
         rcLog.appendChild(card);
     });
     rcScrollDown();
@@ -374,7 +470,8 @@ async function rcWaitJob(jobId) {
     ChatLog.addResult(result).forEach(rcRenderItem);
 }
 
-document.getElementById("rc-form").addEventListener("submit", async (e) => {
+// 로그인 안 했으면 채팅 칸이 없음 -> 아래 채팅 코드는 건너뜀
+document.getElementById("rc-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.getElementById("rc-input");
     const sendBtn = document.getElementById("rc-send");
@@ -407,15 +504,17 @@ document.getElementById("rc-form").addEventListener("submit", async (e) => {
     }
 });
 
-document.getElementById("rc-clear").addEventListener("click", () => {
+document.getElementById("rc-clear")?.addEventListener("click", () => {
     if (!confirm("AI와 나눈 대화를 지울까요?")) return;
     ChatLog.clear();
     rcRenderAll();
 });
 
 // 화면을 열면: 저장된 대화를 다시 그리고, 아직 답을 기다리는 질문이 있으면 이어서 기다림
-rcRenderAll();
-RecipeJobs.pending("chat").forEach((job) => rcWaitJob(job.id));
+if (rcLog) {
+    rcRenderAll();
+    RecipeJobs.pending("chat").forEach((job) => rcWaitJob(job.id));
+}
 
 resumePendingSearches();
 openRecipeFromUrl();

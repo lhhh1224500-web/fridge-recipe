@@ -1,18 +1,33 @@
 <!DOCTYPE html>
-<html lang="ko">
+{% set session_user = request.session.get("user") %}
+<html lang="ko" data-user='{{ session_user | tojson }}'>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}냉장고 레시피{% endblock %}</title>
-    <link rel="stylesheet" href="/static/style.css?v=12">
+    <link rel="stylesheet" href="/static/style.css?v=14">
+    <script>
+        // 지금 로그인한 사람 (로그인 안 했으면 null) -> 화면 스크립트가 버튼을 보여줄지 정할 때 씀
+        window.APP_USER = JSON.parse(document.documentElement.dataset.user || "null");
+    </script>
     <!-- 레시피 찾기 작업: 다른 화면으로 가도 이어서 확인하고, 끝나면 알림 -->
-    <script src="/static/search-jobs.js?v=2"></script>
+    <script src="/static/search-jobs.js?v=3"></script>
 </head>
 <body>
     {% set path = request.url.path %}
 
     <header class="topbar">
         <a href="/" class="logo">🥕 냉장고 파먹기</a>
+        <div class="topbar-user">
+            {% if session_user %}
+            <span class="topbar-name">{{ session_user.nickname }}님</span>
+            <form method="post" action="/auth/logout" class="logout-form" id="logout-form">
+                <button type="submit" class="topbar-link">로그아웃</button>
+            </form>
+            {% elif not path.startswith('/login') and not path.startswith('/signup') %}
+            <a href="/login?next={{ path | urlencode }}" class="topbar-link">로그인</a>
+            {% endif %}
+        </div>
     </header>
 
     <main class="container">
@@ -33,5 +48,19 @@
             <span class="tabbar-label">내 요리</span>
         </a>
     </nav>
+
+    <script>
+    // 로그아웃할 때: 이 브라우저에 남은 내 채팅 기록, 찾던 작업, 확정한 레시피를 지움
+    // (같은 휴대폰/PC를 다른 사람이 쓸 때 내 기록이 보이지 않게)
+    (function () {
+        const form = document.getElementById("logout-form");
+        if (!form) return;
+        form.addEventListener("submit", () => {
+            ["recipeChatLog", "recipeJobs", "confirmedRecipeId"].forEach((key) => {
+                try { localStorage.removeItem(key); } catch (err) {}
+            });
+        });
+    })();
+    </script>
 </body>
 </html>

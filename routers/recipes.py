@@ -1,8 +1,9 @@
+import os
 import json
 import logging
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import select
 from pydantic import BaseModel
@@ -12,7 +13,8 @@ import models
 import schemas
 from pantry_utils import consume_from_pantry
 from categories import is_expiring_soon
-from routers.ingredients import get_or_create_ingredient
+from routers.ingredients import get_or_create_ingredient, user_pantry, user_staples
+from auth import require_user, get_optional_user, is_admin
 import recipe_fetcher
 import jobs
 
@@ -84,7 +86,7 @@ def find_recipe_by_image(db: Session, image_url: str) -> models.Recipe | None:
     return db.execute(stmt).scalars().first()
 
 
-# 주의: 아래 경로들은 /{recipe_id} 보다 위에 있어야 함 ("lookup"을 레시피 번호로 착각하지 않게)
+# 주의: 아래 두 경로는 /{recipe_id} 보다 위에 있어야 함 ("lookup"을 레시피 번호로 착각하지 않게)
 @router.get("/lookup", response_model=schemas.RecipeLookupOut)
 def lookup_recipes(q: str = Query(..., description="요리 이름 또는 문장 (예: 부대찌개 레시피 알려줘)"), db: Session = Depends(get_db)):
     """
@@ -96,28 +98,91 @@ def lookup_recipes(q: str = Query(..., description="요리 이름 또는 문장 
     return schemas.RecipeLookupOut(query=name, recipes=exact, similar=similar[:5])
 
 
-def search_and_save(db: Session, name: str) -> schemas.ExternalFetchOut:
+TOO_SIMILAR_RATIO = 0.85  # '다른 레시피'인데 재료가 이만큼 겹치면 사실상 같은 레시피로 봄
+MAX_RECIPES_PER_DISH = 3  # 같은 이름의 레시피는 최대 몇 개까지 저장할지 (다른 레시피 찾기가 끝없이 쌓이지 않게)
+
+
+def _ingredient_names(ingredients) -> set[str]:
+    """재료 목록 -> 이름 집합 (레시피 모델이든 등록용 dict든)"""
+    names = set()
+    for item in ingredients or []:
+        if isinstance(item, dict):
+            names.add(item.get("name"))
+        else:
+            names.add(item.ingredient.name)
+    return {n for n in names if n}
+
+
+def _too_similar(payload: dict, existing: list[models.Recipe]) -> models.Recipe | None:
+    """새로 찾은 레시피가 이미 저장된 레시피와 재료가 거의 같으면 그 레시피를 돌려줌"""
+    new_names = _ingredient_names(payload.get("ingredients"))
+    if not new_names:
+        return None
+    for recipe in existing:
+        old_names = _ingredient_names(recipe.ingredient_links)
+        if not old_names:
+            continue
+        overlap = len(new_names & old_names) / len(new_names | old_names)
+        if overlap >= TOO_SIMILAR_RATIO:
+            return recipe
+    return None
+
+
+def _avoid_info(existing: list[models.Recipe]) -> dict:
+    """'다른 레시피'를 찾을 때 웹 검색에 알려줄 기존 레시피 정보 (재료, 이미 참고한 글)"""
+    urls = []
+    for recipe in existing:
+        urls += [link.get("url") for link in recipe.source_links if link.get("url")]
+        if recipe.source_url:
+            urls.append(recipe.source_url)
+    return {
+        "ingredients": [sorted(_ingredient_names(r.ingredient_links)) for r in existing],
+        "urls": list(dict.fromkeys(urls)),
+    }
+
+
+def search_and_save(db: Session, name: str, another: bool = False, user_id: int | None = None) -> schemas.ExternalFetchOut:
     """
     DB에 없는 레시피를 식품안전나라 -> TheMealDB -> 웹 검색 순서로 찾아서, 찾으면 DB에 저장.
     AI로 재료 정리/조리법 다듬기/번역을 해서 30초~1분 정도 걸릴 수 있음.
     이름이 정확히 같은 요리만 찾음 (김치찌개를 찾는데 완자김치찌개는 X)
     같은 원본 레시피가 다른 이름으로 이미 있으면 새로 만들지 않음 (사진 주소로 확인)
+
+    another=True: 이미 저장된 레시피 '말고 다른' 레시피를 찾음 ("다른 김치찌개 레시피 알려줘")
+      - 이미 저장된 원본은 건너뛰고 다음 곳에서 계속 찾음
+      - 웹 검색에는 기존 레시피의 재료와 참고 글을 알려줘서 다른 레시피를 고르게 함
+      - 찾은 레시피가 기존 것과 재료가 거의 같으면 저장하지 않음
+      - 같은 이름(김치찌개)으로 하나 더 저장되고, 한 줄 소개로 구분함
+      - 같은 이름의 레시피는 최대 MAX_RECIPES_PER_DISH개까지
+    user_id: 찾아온 사람 -> 새로 저장한 레시피에 기록 (그 사람이 나중에 지울 수 있게)
     """
     # 그 사이 다른 요청으로 이미 저장됐을 수도 있으니 한 번 더 확인
     existing, _ = split_by_name(db, name)
-    if existing:
+    if existing and not another:
         return schemas.ExternalFetchOut(
             query=name, found=True, source="DB",
             message=f"'{name}' 레시피가 이미 저장돼 있어요.", recipes=existing,
         )
+    another = another and bool(existing)  # 저장된 게 없으면 평소처럼 찾으면 됨
+    if another and len(existing) >= MAX_RECIPES_PER_DISH:
+        return schemas.ExternalFetchOut(
+            query=name, found=False,
+            message=(
+                f"'{name}' 레시피는 최대 {MAX_RECIPES_PER_DISH}개까지 저장할 수 있어요. "
+                "마음에 안 드는 레시피를 지운 뒤 다시 찾아 주세요."
+            ),
+            recipes=[],
+        )
+    avoid = _avoid_info(existing) if another else None
 
     def is_saved(image_url: str) -> bool:
         return find_recipe_by_image(db, image_url) is not None
 
     errors = []
+    skipped = []  # '다른 레시피'를 찾다가 건너뛴 이유
     for source_name, finder in recipe_fetcher.SOURCES:
         try:
-            payload = finder(name, is_saved=is_saved)
+            payload = finder(name, is_saved=is_saved, avoid=avoid)
         except Exception as e:  # 외부 API 장애, 키 오류 등 -> 다음 곳에서 계속 찾음
             logger.error(f"{source_name} 검색 실패 ({name}): {e}")
             errors.append(source_name)
@@ -128,22 +193,43 @@ def search_and_save(db: Session, name: str) -> schemas.ExternalFetchOut:
         # 같은 원본 레시피가 다른 이름으로 이미 저장돼 있음 ('에어프라이어 에그롤' / '에어프라이어 춘권')
         if payload.get("already_saved"):
             recipe = find_recipe_by_image(db, payload["image_url"])
+            if another:
+                skipped.append(f"{source_name}의 레시피는 이미 저장돼 있어요")
+                continue  # 다른 레시피를 찾는 중이니 다음 곳에서 계속
             return schemas.ExternalFetchOut(
                 query=name, found=True, source="DB",
                 message=f"{source_name}에서 찾은 레시피가 이미 '{recipe.name}'(으)로 저장돼 있어요.",
                 recipes=[recipe],
             )
 
+        if another:
+            twin = _too_similar(payload, existing)
+            if twin:
+                logger.info(f"'{name}' 다른 레시피 찾기: {source_name} 결과가 기존 레시피(id={twin.id})와 거의 같아서 건너뜀")
+                skipped.append(f"{source_name}에서 찾은 건 저장된 레시피와 거의 같았어요")
+                continue
+            recipe = _save_found_recipe(db, payload, user_id)
+            return schemas.ExternalFetchOut(
+                query=name, found=True, source=source_name,
+                message=f"{source_name}에서 다른 '{recipe.name}' 레시피를 찾아서 저장했어요.",
+                recipes=[recipe],
+            )
+
         # 찾은 레시피 이름이 이미 DB에 있으면 새로 만들지 않음
         same, _ = split_by_name(db, payload["name"])
-        recipe = same[0] if same else create_recipe(_RecipeInput(**payload), db)
+        recipe = same[0] if same else _save_found_recipe(db, payload, user_id)
         return schemas.ExternalFetchOut(
             query=name, found=True, source=source_name,
             message=f"{source_name}에서 '{recipe.name}' 레시피를 찾아서 저장했어요.",
             recipes=[recipe],
         )
 
-    message = f"'{name}' 레시피를 찾을 수 없어요."
+    if another:
+        message = f"'{name}'의 다른 레시피를 찾지 못했어요."
+        if skipped:
+            message += " (" + ", ".join(skipped) + ")"
+    else:
+        message = f"'{name}' 레시피를 찾을 수 없어요."
     if errors:
         message += f" ({', '.join(errors)} 연결에 실패했어요. 잠시 후 다시 시도해 주세요.)"
     note = recipe_fetcher.missing_keys_note()
@@ -152,10 +238,24 @@ def search_and_save(db: Session, name: str) -> schemas.ExternalFetchOut:
     return schemas.ExternalFetchOut(query=name, found=False, message=message, recipes=[])
 
 
+def _save_found_recipe(db: Session, payload: dict, user_id: int | None) -> models.Recipe:
+    """외부에서 찾은 레시피를 저장하고, 찾아온 사람을 기록"""
+    recipe = create_recipe(_RecipeInput(**payload), db)
+    if user_id is not None:
+        recipe.created_by = user_id
+        db.commit()
+        db.refresh(recipe)
+    return recipe
+
+
 @router.post("/fetch-external", response_model=schemas.ExternalFetchOut)
-def fetch_external_recipe(q: str = Query(..., description="요리 이름 또는 문장"), db: Session = Depends(get_db)):
+def fetch_external_recipe(
+    q: str = Query(..., description="요리 이름 또는 문장"),
+    user: models.User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
     """(기다렸다가 결과를 바로 받는 방식) 지금 화면은 아래 /fetch-jobs 를 씀"""
-    return search_and_save(db, recipe_fetcher.clean_dish_query(q))
+    return search_and_save(db, recipe_fetcher.clean_dish_query(q), user_id=user.id)
 
 
 # ---------------------------------------------------------------------------
@@ -176,12 +276,12 @@ def job_out(db: Session, job: dict) -> schemas.FetchJobOut:
     )
 
 
-def search_job_work(name: str):
+def search_job_work(name: str, another: bool = False, user_id: int | None = None):
     """작업 스레드에서 실행: 외부에서 찾아서 저장하고 결과를 돌려줌"""
     def work():
         db = SessionLocal()
         try:
-            result = search_and_save(db, name)
+            result = search_and_save(db, name, another=another, user_id=user_id)
             return {
                 "found": result.found,
                 "source": result.source,
@@ -194,12 +294,18 @@ def search_job_work(name: str):
 
 
 @router.post("/fetch-jobs", response_model=schemas.FetchJobOut)
-def start_fetch_job(q: str = Query(..., description="요리 이름 또는 문장"), db: Session = Depends(get_db)):
+def start_fetch_job(
+    q: str = Query(..., description="요리 이름 또는 문장"),
+    another: bool = Query(False, description="True면 이미 저장된 레시피 말고 다른 레시피를 찾음"),
+    user: models.User = Depends(require_user),  # 외부 찾기는 AI 요금이 들어서 로그인한 사람만
+    db: Session = Depends(get_db),
+):
     """외부 찾기 시작. 바로 작업 번호를 돌려주고, 실제 찾기는 서버가 뒤에서 계속 함."""
     name = recipe_fetcher.clean_dish_query(q)
-    job, is_new = jobs.create("search", name, dedupe=True)  # 같은 요리를 찾는 중이면 그 작업을 그대로
+    # 같은 요리를 찾는 중이면 그 작업을 그대로 (다른 레시피 찾기는 매번 새로)
+    job, is_new = jobs.create("search", name, dedupe=not another)
     if is_new:
-        jobs.run_in_background(job["id"], search_job_work(name))
+        jobs.run_in_background(job["id"], search_job_work(name, another, user.id))
     return job_out(db, job)
 
 
@@ -222,9 +328,26 @@ def get_recipe(recipe_id: int, db: Session = Depends(get_db)):
     return recipe
 
 
+@router.delete("/{recipe_id}")
+def delete_recipe(recipe_id: int, user: models.User = Depends(require_user), db: Session = Depends(get_db)):
+    """
+    레시피 삭제. 그 레시피를 찾아온 사람 또는 관리자만.
+    (적재 스크립트로 넣은 기본 레시피는 찾아온 사람이 없어서 관리자만 지울 수 있음)
+    """
+    recipe = db.get(models.Recipe, recipe_id)
+    if recipe is None:
+        raise HTTPException(status_code=404, detail="레시피를 찾을 수 없습니다.")
+    if not (is_admin(user) or (recipe.created_by is not None and recipe.created_by == user.id)):
+        raise HTTPException(status_code=403, detail="직접 찾아온 레시피만 지울 수 있어요.")
+    db.delete(recipe)  # 레시피-재료 연결도 같이 지워짐 (냉장고 재료는 그대로)
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/", response_model=list[schemas.RecipeMatchOut])
 def recommend_recipes(
     min_match: int = Query(1, description="최소 몇 개 이상 재료가 매칭되어야 하는지"),
+    user: models.User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
     """
@@ -237,7 +360,7 @@ def recommend_recipes(
 
     # 재료 이름 -> 가장 빠른 유통기한 (같은 재료가 여러 줄이면 제일 급한 것 기준)
     pantry_expiry: dict[str, date | None] = {}
-    for p in db.execute(select(models.PantryItem)).scalars().all():
+    for p in user_pantry(db, user.id):
         name = p.ingredient.name
         current = pantry_expiry.get(name)
         if name not in pantry_expiry or (p.expires_on and (current is None or p.expires_on < current)):
@@ -249,11 +372,7 @@ def recommend_recipes(
             detail="냉장고에 등록된 재료가 없습니다. 먼저 재료를 등록해주세요.",
         )
 
-    staple_names = {
-        n for (n,) in db.execute(
-            select(models.Ingredient.name).where(models.Ingredient.is_staple.is_(True))
-        ).all()
-    }
+    staple_names = {i.name for i in user_staples(db, user.id)}
 
     recipes = db.execute(_recipe_query(db)).scalars().all()
 
@@ -311,6 +430,7 @@ class _RecipeInput(BaseModel):
     source: str | None = None
     source_url: str | None = None  # 웹 검색으로 찾은 레시피의 첫 번째 참고 글
     source_links: list[dict] = []  # 웹 검색으로 찾은 레시피가 참고한 글 [{"url", "title"}]
+    summary: str | None = None     # 한 줄 소개
     ingredients: list[_RecipeIngredientInput] = []
 
     # 1인분 기준 영양 정보
@@ -322,7 +442,19 @@ class _RecipeInput(BaseModel):
     nutrition_estimated: bool = False  # True면 AI 추정치
 
 
-@router.post("", response_model=schemas.RecipeOut)
+def check_loader_access(request: Request, user: models.User | None = Depends(get_optional_user)):
+    """
+    레시피 직접 등록(POST /recipes)은 적재 스크립트용.
+    - .env에 ADMIN_TOKEN이 없으면(내 PC) 그대로 허용 -> 적재 스크립트가 지금처럼 동작
+    - ADMIN_TOKEN이 있으면(배포 서버) 헤더 X-Admin-Token이 맞거나 관리자로 로그인해야 함
+    """
+    token = os.getenv("ADMIN_TOKEN")
+    if not token or request.headers.get("X-Admin-Token") == token or is_admin(user):
+        return
+    raise HTTPException(status_code=403, detail="레시피 직접 등록은 관리자만 할 수 있어요.")
+
+
+@router.post("", response_model=schemas.RecipeOut, dependencies=[Depends(check_loader_access)])
 def create_recipe(payload: _RecipeInput, db: Session = Depends(get_db)):
     """레시피 하나를 등록. 적재 스크립트(TheMealDB, 식약처)가 이 API를 재사용함."""
     steps_json = (
@@ -342,6 +474,7 @@ def create_recipe(payload: _RecipeInput, db: Session = Depends(get_db)):
         source=payload.source,
         source_url=payload.source_url,
         source_links_json=json.dumps(payload.source_links, ensure_ascii=False) if payload.source_links else None,
+        summary=payload.summary,
         calories=payload.calories,
         carbs_g=payload.carbs_g,
         protein_g=payload.protein_g,
@@ -372,6 +505,7 @@ def create_recipe(payload: _RecipeInput, db: Session = Depends(get_db)):
 def complete_recipe(
     recipe_id: int,
     servings: float | None = Query(None, gt=0, description="실제로 만든 인분 (예: 4인분 레시피를 1인분만 만들었으면 1)"),
+    user: models.User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
     """
@@ -395,7 +529,7 @@ def complete_recipe(
 
     for link in recipe.ingredient_links:
         amount = link.amount * factor if link.amount else link.amount
-        result = consume_from_pantry(db, link.ingredient_id, amount, link.unit)
+        result = consume_from_pantry(db, link.ingredient_id, amount, link.unit, user_id=user.id)
         name = link.ingredient.name
         status = result["status"]
 

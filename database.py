@@ -63,10 +63,13 @@ def add_missing_columns() -> set[str]:
         "pantry_items": [
             ("added_on", "DATE"),
             ("expires_on", "DATE"),
+            ("user_id", "INTEGER"),
         ],
         "recipes": [
             ("source_url", "VARCHAR(500)"),
             ("source_links_json", "TEXT"),
+            ("summary", "VARCHAR(200)"),
+            ("created_by", "INTEGER"),
         ],
     }
     added = set()

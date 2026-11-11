@@ -136,7 +136,9 @@ document.getElementById("complete-btn").addEventListener("click", async (e) => {
         const url = "/recipes/{{ recipe.id }}/complete" + (currentServings ? `?servings=${currentServings}` : "");
         const res = await fetch(url, { method: "POST" });
         if (!res.ok) {
-            msg.textContent = "처리에 실패했어요. (" + res.status + ")";
+            msg.textContent = res.status === 401
+                ? "로그인이 필요해요. 위쪽 '로그인'을 눌러 주세요. (내 냉장고 재료를 줄여야 해서요)"
+                : "처리에 실패했어요. (" + res.status + ")";
             btn.disabled = false;
             return;
         }
