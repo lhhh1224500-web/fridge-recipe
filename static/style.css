@@ -770,7 +770,7 @@ button:disabled {
 }
 
 /* ---------- 레시피 찾기 작업: 모든 화면 공통 ---------- */
-/* 위쪽 "🔍 '부대찌개' 레시피 찾는 중" 표시 */
+/* 위쪽 "🔍 '부대찌개' 찾는 중 [그만]" 표시 (작업마다 한 줄) */
 .job-running-bar {
     position: sticky;
     top: 53px; /* 위쪽 로고 줄 바로 아래 */
@@ -784,13 +784,40 @@ button:disabled {
     border-bottom: 1px solid #ffd2bf;
 }
 .job-running-bar[hidden] { display: none; }
-.job-running-bar::after {
+.job-running-row {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+}
+.job-running-row + .job-running-row { margin-top: 4px; }
+.job-running-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.job-running-text::after {
     content: "";
     display: inline-block;
     width: 1.5em;
     text-align: left;
     animation: loading-dots 1.2s steps(4, end) infinite;
 }
+
+/* 위쪽 줄의 [그만] 버튼 */
+.job-stop-btn {
+    flex-shrink: 0;
+    padding: 2px 10px;
+    background: #fff;
+    color: #ff5c1f;
+    border: 1px solid #ffb899;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+}
+.job-stop-btn:hover { background: #ffe6da; color: #ff5c1f; }
+.job-stop-btn:disabled { opacity: 0.5; }
 
 /* 다 찾으면 아래쪽에 뜨는 알림 */
 .job-toasts {
@@ -945,3 +972,24 @@ button:disabled {
 }
 .recipe-delete-btn:hover { background: #fdecea; color: #d9534f; }
 #recipe-delete-msg:empty { display: none; }
+
+/* ---------- 그만 찾기 ---------- */
+/* 레시피 검색 "찾는 중" 묶음 안의 버튼 */
+.stop-search-btn {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 6px 12px;
+    background: #fff;
+    color: #666;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.stop-search-btn:hover { background: #f5f5f5; color: #333; }
+.stop-search-btn:disabled { opacity: 0.6; cursor: default; }
+/* AI 채팅: "답을 찾는 중" 말풍선 바로 아래 */
+.rc-stop {
+    align-self: flex-start;
+    margin: -4px 0 0;
+}

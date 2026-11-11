@@ -5,13 +5,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}냉장고 레시피{% endblock %}</title>
-    <link rel="stylesheet" href="/static/style.css?v=14">
+    <link rel="stylesheet" href="/static/style.css?v=15">
     <script>
         // 지금 로그인한 사람 (로그인 안 했으면 null) -> 화면 스크립트가 버튼을 보여줄지 정할 때 씀
         window.APP_USER = JSON.parse(document.documentElement.dataset.user || "null");
     </script>
     <!-- 레시피 찾기 작업: 다른 화면으로 가도 이어서 확인하고, 끝나면 알림 -->
-    <script src="/static/search-jobs.js?v=3"></script>
+    <script src="/static/search-jobs.js?v=4"></script>
 </head>
 <body>
     {% set path = request.url.path %}

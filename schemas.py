@@ -115,7 +115,7 @@ class FetchJobOut(BaseModel):
     job_id: str
     kind: str = "search"
     query: str                      # 찾는 요리 이름 (채팅은 요리 이름을 알기 전엔 질문 글)
-    status: str                     # "running" 진행 중 / "done" 끝남
+    status: str                     # "running" 진행 중 / "done" 끝남 / "cancelled" 그만 찾기로 멈춤
     stage: Optional[str] = None     # 채팅: "thinking" AI 답변 중 / "searching" 외부에서 찾는 중
     reply: Optional[str] = None     # 채팅: AI 답변
     missing_dish: Optional[str] = None  # 채팅: DB에 없어서 외부에서 찾은 요리 이름

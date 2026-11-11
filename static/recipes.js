@@ -34,11 +34,19 @@ function renderIngredientsText(ingredients) {
 // 외부(식약처 -> TheMealDB)에서 레시피 찾아오기 (검색과 AI 채팅이 같이 씀)
 // 서버가 뒤에서 찾기 때문에 다른 화면으로 가도 계속 찾음 (search-jobs.js)
 // ---------------------------------------------------------------------------
-// another=true: 이미 저장된 레시피 말고 다른 레시피를 찾음
-async function findExternally(query, another = false) {
-    const job = await RecipeJobs.start(query, another);
-    if (job.status === "done") return job; // 이미 저장돼 있던 경우
-    return RecipeJobs.wait(job.job_id);
+
+// "⏹ 그만 찾기" 버튼: 누르면 서버 작업을 멈춤 -> 기다리던 곳은 {cancelled: true} 결과를 받음
+function makeStopButton(jobId) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "stop-search-btn";
+    btn.textContent = "⏹ 그만 찾기";
+    btn.addEventListener("click", () => {
+        btn.disabled = true;
+        btn.textContent = "멈추는 중";
+        RecipeJobs.cancel(jobId);
+    });
+    return btn;
 }
 
 // 검색 결과 카드 (레시피 이름에 HTML이 섞여도 안전하게 textContent 사용)
@@ -129,24 +137,39 @@ async function showExternalSearch(container, query, { missLine, jobId, similar =
     );
 
     let result;
+    let stopBtn = null;
     try {
-        result = jobId ? await RecipeJobs.wait(jobId) : await findExternally(query, another);
+        if (!jobId) {
+            // another=true: 이미 저장된 레시피 말고 다른 레시피를 찾음
+            const job = await RecipeJobs.start(query, another);
+            if (job.status === "done") result = job; // 이미 저장돼 있던 경우
+            else jobId = job.job_id;
+        }
+        if (!result) {
+            stopBtn = makeStopButton(jobId); // 잘못 찾는 것 같으면 멈출 수 있게
+            status.appendChild(stopBtn);
+            result = await RecipeJobs.wait(jobId);
+        }
     } catch (err) {
         loading.remove();
         tip.remove();
+        stopBtn?.remove();
         addStatusLine(status, `⚠️ ${err.message || "레시피를 찾는 중 오류가 났어요."}`, "fail");
         return;
     }
 
-    // 그 사이 새로 검색해서 이 묶음이 화면에서 지워졌으면 알림으로 대신 알려줌
+    // 그 사이 새로 검색해서 이 묶음이 화면에서 지워졌으면 알림으로 대신 알려줌 (직접 멈춘 건 알릴 필요 없음)
     if (!status.isConnected) {
-        RecipeJobs.notify(result);
+        if (!result.cancelled) RecipeJobs.notify(result);
         return;
     }
 
     loading.remove();
     tip.remove();
-    if (result.found) {
+    stopBtn?.remove();
+    if (result.cancelled) {
+        addStatusLine(status, `⏹ ${result.message || "찾기를 멈췄어요."} 찾은 레시피는 저장하지 않아요.`, "miss");
+    } else if (result.found) {
         addStatusLine(status, `✅ ${result.message}`, "ok");
         result.recipes.forEach((r) => found.appendChild(makeRecipeCard(r)));
         found.appendChild(makeAnotherButton(found, query)); // 이것도 마음에 안 들면 또 찾을 수 있게
@@ -453,10 +476,14 @@ function rcRenderAll() {
     ChatLog.load().forEach(rcRenderItem);
 }
 
-// 채팅 작업이 끝날 때까지 "답을 찾는 중" 말풍선을 보여주다가 결과로 바꿈
+// 채팅 작업이 끝날 때까지 "답을 찾는 중" 말풍선(+ 그만 찾기 버튼)을 보여주다가 결과로 바꿈
 async function rcWaitJob(jobId) {
     const loading = rcAddBubble("bot", "💬 AI가 답을 찾는 중이에요");
     loading.classList.add("rc-loading");
+    const stopBtn = makeStopButton(jobId);
+    stopBtn.classList.add("rc-stop");
+    loading.after(stopBtn); // 말풍선 글자가 바뀌어도 버튼은 그대로 남게 말풍선 밖에 둠
+    rcScrollDown();
 
     const result = await RecipeJobs.wait(jobId, (data) => {
         // DB에 없는 요리라서 외부에서 찾는 단계로 넘어가면 문구를 바꿔줌
@@ -467,6 +494,8 @@ async function rcWaitJob(jobId) {
     });
 
     loading.remove();
+    stopBtn.remove();
+    if (result.cancelled && result.quiet) return; // 대화 지우기로 멈춤 -> 아무것도 남기지 않음
     ChatLog.addResult(result).forEach(rcRenderItem);
 }
 
@@ -504,8 +533,14 @@ document.getElementById("rc-form")?.addEventListener("submit", async (e) => {
     }
 });
 
-document.getElementById("rc-clear")?.addEventListener("click", () => {
-    if (!confirm("AI와 나눈 대화를 지울까요?")) return;
+// 대화 지우기: 대화에서 찾는 중이던 것도 같이 멈춤 (찾은 레시피가 저장되거나 지운 대화에 다시 나타나지 않게)
+document.getElementById("rc-clear")?.addEventListener("click", async () => {
+    const running = RecipeJobs.pending("chat");
+    const question = running.length
+        ? "AI와 나눈 대화를 지울까요? 대화에서 찾는 중인 레시피도 그만 찾아요."
+        : "AI와 나눈 대화를 지울까요?";
+    if (!confirm(question)) return;
+    await Promise.all(running.map((job) => RecipeJobs.cancel(job.id, { quiet: true })));
     ChatLog.clear();
     rcRenderAll();
 });

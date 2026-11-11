@@ -1,7 +1,8 @@
 // 서버가 뒤에서 처리하는 작업 관리 (모든 화면에서 불러옴)
 // - 작업 종류: "search" 레시피 이름으로 외부 찾기 / "chat" AI 채팅 질문
 // - 브라우저는 작업 번호만 기억해 둠(localStorage). 어느 화면에 있든 2초마다 진행 상황을 물어봄
-// - 진행 중이면 위쪽에 "🔍 찾는 중" 표시, 끝나면 알림
+// - 진행 중이면 위쪽에 "🔍 찾는 중" 표시(+ 그만 버튼), 끝나면 알림
+// - '그만 찾기'를 누르면 서버 작업을 멈춤 -> 찾은 레시피를 저장하지 않음 (RecipeJobs.cancel)
 // - 레시피 화면처럼 결과를 직접 보여주는 곳은 RecipeJobs.wait(작업번호)로 결과를 받음
 // - AI 채팅 내용(ChatLog)도 여기서 저장 -> 다른 화면에 있을 때 답이 와도 대화에 남음
 
@@ -64,6 +65,7 @@ const ChatLog = (() => {
 
     // 채팅 작업 결과 -> 대화 항목들
     function resultItems(result) {
+        if (result.cancelled) return [{ type: "bubble", role: "bot", text: `⏹ ${result.message || "찾기를 멈췄어요."}` }];
         const items = [];
         if (result.reply) items.push({ type: "bubble", role: "bot", text: result.reply });
         if (result.missing_dish && result.message) {
@@ -151,17 +153,38 @@ const RecipeJobs = (() => {
         return el;
     }
 
+    // 위쪽 줄: 작업마다 "🔍 '김치찌개' 찾는 중 [그만]" (다른 화면에서도 멈출 수 있게)
     function renderRunning() {
         if (!document.body) return;
         const jobs = load();
         const bar = ensureBox("job-running-bar", "job-running-bar", document.querySelector(".topbar"));
+        bar.innerHTML = "";
         if (jobs.length === 0) {
             bar.hidden = true;
             return;
         }
         bar.hidden = false;
-        const names = jobs.map((j) => `'${j.query}'`).join(", ");
-        bar.textContent = `🔍 ${names} 레시피 찾는 중`;
+        jobs.forEach((job) => {
+            const row = document.createElement("div");
+            row.className = "job-running-row";
+
+            const text = document.createElement("span");
+            text.className = "job-running-text";
+            text.textContent = `🔍 '${job.query}' 찾는 중`; // textContent: 검색어에 HTML이 섞여도 안전
+            row.appendChild(text);
+
+            const stop = document.createElement("button");
+            stop.type = "button";
+            stop.className = "job-stop-btn";
+            stop.textContent = "그만";
+            stop.setAttribute("aria-label", `'${job.query}' 찾기 그만하기`);
+            stop.addEventListener("click", () => {
+                stop.disabled = true;
+                cancel(job.id);
+            });
+            row.appendChild(stop);
+            bar.appendChild(row);
+        });
     }
 
     function toastText(result) {
@@ -224,6 +247,11 @@ const RecipeJobs = (() => {
             list.forEach((w) => w.resolve(result)); // 이 화면이 직접 결과를 보여줌
             return;
         }
+        // 직접 멈춘 거라 알림은 띄우지 않음. 채팅이면 대화에만 한 줄 남김 (대화 지우기로 멈춘 건 안 남김)
+        if (result.cancelled) {
+            if (job.kind === "chat" && !result.quiet) ChatLog.addResult(result);
+            return;
+        }
         // 다른 화면에 있을 때: 채팅이면 대화 기록에 남겨 두고, 알림으로 알려줌
         if (job.kind === "chat") ChatLog.addResult(result);
         showToast(result);
@@ -249,6 +277,9 @@ const RecipeJobs = (() => {
                 const data = await res.json();
                 if (data.status === "done") {
                     finish(job, data);
+                } else if (data.status === "cancelled") {
+                    // 다른 탭/화면에서 멈춘 경우
+                    finish(job, { ...data, cancelled: true, message: data.message || `'${job.query}' 찾기를 멈췄어요.` });
                 } else {
                     updateQuery(job.id, data.query);
                     (waiters[job.id] || []).forEach((w) => w.onUpdate && w.onUpdate(data));
@@ -302,6 +333,31 @@ const RecipeJobs = (() => {
         );
     }
 
+    // '그만 찾기': 서버 작업을 멈추고, 기다리던 화면에는 {cancelled: true} 결과를 돌려줌
+    // quiet=true: 대화 지우기처럼 멈췄다는 말도 남기지 않을 때
+    // 멈추기 직전에 이미 다 찾았으면 서버가 그 결과(status "done")를 줌 -> 평소처럼 결과를 보여줌
+    async function cancel(jobId, { quiet = false } = {}) {
+        const job = load().find((j) => j.id === jobId) || { id: jobId, kind: "search", query: "" };
+        let data = null;
+        try {
+            const res = await fetch(`/recipes/fetch-jobs/${jobId}/cancel`, { method: "POST" });
+            if (res.ok) data = await res.json();
+        } catch (err) {
+            // 서버에 못 알려도 이 화면에서는 더 기다리지 않음
+        }
+        if (data && data.status === "done") {
+            finish(job, data);
+            return;
+        }
+        finish(job, {
+            ...(data || {}),
+            cancelled: true,
+            quiet,
+            found: false,
+            message: (data && data.message) || `'${job.query}' 찾기를 멈췄어요.`,
+        });
+    }
+
     // 작업이 끝나면 결과를 돌려줌. onUpdate: 진행 중 바뀔 때마다 불림 (예: 채팅이 외부 찾기 단계로 넘어감)
     function wait(jobId, onUpdate) {
         return new Promise((resolve) => {
@@ -320,5 +376,5 @@ const RecipeJobs = (() => {
         if (load().length) startPolling();
     });
 
-    return { start, startChat, wait, pending, notify: showToast };
+    return { start, startChat, wait, cancel, pending, notify: showToast };
 })();

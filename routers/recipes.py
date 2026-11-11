@@ -141,7 +141,8 @@ def _avoid_info(existing: list[models.Recipe]) -> dict:
     }
 
 
-def search_and_save(db: Session, name: str, another: bool = False, user_id: int | None = None) -> schemas.ExternalFetchOut:
+def search_and_save(db: Session, name: str, another: bool = False, user_id: int | None = None,
+                    should_stop=None) -> schemas.ExternalFetchOut:
     """
     DB에 없는 레시피를 식품안전나라 -> TheMealDB -> 웹 검색 순서로 찾아서, 찾으면 DB에 저장.
     AI로 재료 정리/조리법 다듬기/번역을 해서 30초~1분 정도 걸릴 수 있음.
@@ -155,7 +156,15 @@ def search_and_save(db: Session, name: str, another: bool = False, user_id: int 
       - 같은 이름(김치찌개)으로 하나 더 저장되고, 한 줄 소개로 구분함
       - 같은 이름의 레시피는 최대 MAX_RECIPES_PER_DISH개까지
     user_id: 찾아온 사람 -> 새로 저장한 레시피에 기록 (그 사람이 나중에 지울 수 있게)
+    should_stop: '그만 찾기'를 눌렀는지 알려주는 함수. 다음 곳으로 넘어가기 전, 저장하기 직전에 확인
+      (이미 보낸 웹 검색은 중간에 끊을 수 없어서, 응답이 오면 저장하지 않고 버림)
     """
+    def stopped() -> bool:
+        return bool(should_stop and should_stop())
+
+    def stop_result() -> schemas.ExternalFetchOut:
+        return schemas.ExternalFetchOut(query=name, found=False, message=f"'{name}' 찾기를 멈췄어요.", recipes=[])
+
     # 그 사이 다른 요청으로 이미 저장됐을 수도 있으니 한 번 더 확인
     existing, _ = split_by_name(db, name)
     if existing and not another:
@@ -181,6 +190,8 @@ def search_and_save(db: Session, name: str, another: bool = False, user_id: int 
     errors = []
     skipped = []  # '다른 레시피'를 찾다가 건너뛴 이유
     for source_name, finder in recipe_fetcher.SOURCES:
+        if stopped():
+            return stop_result()
         try:
             payload = finder(name, is_saved=is_saved, avoid=avoid)
         except Exception as e:  # 외부 API 장애, 키 오류 등 -> 다음 곳에서 계속 찾음
@@ -208,6 +219,8 @@ def search_and_save(db: Session, name: str, another: bool = False, user_id: int 
                 logger.info(f"'{name}' 다른 레시피 찾기: {source_name} 결과가 기존 레시피(id={twin.id})와 거의 같아서 건너뜀")
                 skipped.append(f"{source_name}에서 찾은 건 저장된 레시피와 거의 같았어요")
                 continue
+            if stopped():
+                return stop_result()
             recipe = _save_found_recipe(db, payload, user_id)
             return schemas.ExternalFetchOut(
                 query=name, found=True, source=source_name,
@@ -217,6 +230,8 @@ def search_and_save(db: Session, name: str, another: bool = False, user_id: int 
 
         # 찾은 레시피 이름이 이미 DB에 있으면 새로 만들지 않음
         same, _ = split_by_name(db, payload["name"])
+        if not same and stopped():
+            return stop_result()
         recipe = same[0] if same else _save_found_recipe(db, payload, user_id)
         return schemas.ExternalFetchOut(
             query=name, found=True, source=source_name,
@@ -276,12 +291,13 @@ def job_out(db: Session, job: dict) -> schemas.FetchJobOut:
     )
 
 
-def search_job_work(name: str, another: bool = False, user_id: int | None = None):
-    """작업 스레드에서 실행: 외부에서 찾아서 저장하고 결과를 돌려줌"""
+def search_job_work(job_id: str, name: str, another: bool = False, user_id: int | None = None):
+    """작업 스레드에서 실행: 외부에서 찾아서 저장하고 결과를 돌려줌 ('그만 찾기'를 누르면 저장하지 않음)"""
     def work():
         db = SessionLocal()
         try:
-            result = search_and_save(db, name, another=another, user_id=user_id)
+            result = search_and_save(db, name, another=another, user_id=user_id,
+                                     should_stop=lambda: jobs.is_cancelled(job_id))
             return {
                 "found": result.found,
                 "source": result.source,
@@ -303,9 +319,9 @@ def start_fetch_job(
     """외부 찾기 시작. 바로 작업 번호를 돌려주고, 실제 찾기는 서버가 뒤에서 계속 함."""
     name = recipe_fetcher.clean_dish_query(q)
     # 같은 요리를 찾는 중이면 그 작업을 그대로 (다른 레시피 찾기는 매번 새로)
-    job, is_new = jobs.create("search", name, dedupe=not another)
+    job, is_new = jobs.create("search", name, dedupe=not another, user_id=user.id)
     if is_new:
-        jobs.run_in_background(job["id"], search_job_work(name, another, user.id))
+        jobs.run_in_background(job["id"], search_job_work(job["id"], name, another, user.id))
     return job_out(db, job)
 
 
@@ -316,6 +332,20 @@ def get_fetch_job(job_id: str, db: Session = Depends(get_db)):
     if job is None:
         raise HTTPException(status_code=404, detail="작업이 없어요. 서버가 다시 시작됐을 수 있어요.")
     return job_out(db, job)
+
+
+@router.post("/fetch-jobs/{job_id}/cancel", response_model=schemas.FetchJobOut)
+def cancel_fetch_job(job_id: str, user: models.User = Depends(require_user), db: Session = Depends(get_db)):
+    """
+    '그만 찾기': 진행 중인 찾기(레시피 찾기, AI 채팅 모두)를 멈춤. 시작한 사람(또는 관리자)만.
+    이미 끝난 작업이면 그 결과를 그대로 돌려줌 (status "done")
+    """
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="작업이 없어요. 이미 끝났거나 서버가 다시 시작됐을 수 있어요.")
+    if job.get("user_id") != user.id and not is_admin(user):
+        raise HTTPException(status_code=403, detail="내가 시작한 찾기만 멈출 수 있어요.")
+    return job_out(db, jobs.cancel(job_id) or job)
 
 
 @router.get("/{recipe_id}", response_model=schemas.RecipeOut)

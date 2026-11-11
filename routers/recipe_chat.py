@@ -134,12 +134,15 @@ def start_chat_job(payload: schemas.RecipeChatRequest, user: models.User = Depen
     message = payload.message.strip()
     history = list(payload.history)
     user_id = user.id
-    job, _ = jobs.create("chat", message[:30], stage="thinking")
+    job, _ = jobs.create("chat", message[:30], stage="thinking", user_id=user_id)
+    stop_check = lambda: jobs.is_cancelled(job["id"])  # noqa: E731  ('그만 찾기'를 눌렀는지)
 
     def work():
         db2 = SessionLocal()
         try:
             resp = answer_chat(db2, message, history, user_id)
+            if stop_check():  # AI 답을 기다리는 동안 멈췄으면 더 진행하지 않음
+                return {}
             result = {
                 "reply": resp.reply,
                 "found": bool(resp.recipes),
@@ -149,7 +152,8 @@ def start_chat_job(payload: schemas.RecipeChatRequest, user: models.User = Depen
                 # 화면에 "없어요 -> 다른 곳에서 찾는 중" 단계를 보여줄 수 있게 먼저 적어 둠
                 jobs.update(job["id"], stage="searching", query=resp.missing_dish,
                             reply=resp.reply, missing_dish=resp.missing_dish)
-                ext = search_and_save(db2, resp.missing_dish, another=resp.find_another, user_id=user_id)
+                ext = search_and_save(db2, resp.missing_dish, another=resp.find_another, user_id=user_id,
+                                      should_stop=stop_check)
                 result.update(
                     missing_dish=resp.missing_dish, query=resp.missing_dish,
                     found=ext.found, source=ext.source, message=ext.message,
