@@ -12,8 +12,9 @@ from database import get_db, SessionLocal
 import models
 import schemas
 import jobs
+import avoid
 from recipe_fetcher import clean_dish_query
-from routers.recipes import split_by_name, search_and_save, job_out
+from routers.recipes import split_by_name, search_and_save, job_out, avoid_warning
 from routers.ingredients import user_pantry
 from auth import require_user
 
@@ -53,6 +54,13 @@ SELECT_RECIPES_TOOL = {
                         "'완자김치찌개 말고 기본 김치찌개' -> '김치찌개'). "
                         "'채소 안 들어간 요리'처럼 조건으로 찾는 질문이면 빈 문자열. "
                         "'다른 레시피 찾아줘'처럼 요리 이름을 생략했으면 앞 대화에서 이야기하던 요리 이름을 넣어라."
+                    ),
+                },
+                "avoid_tip": {
+                    "type": "string",
+                    "description": (
+                        "사용자의 [못 먹는 재료]가 요청한 요리에 흔히 들어가면, 그 재료를 빼거나 다른 재료로 바꿔 만드는 방법을 "
+                        "한국어 한 문장으로 (예: '새우 대신 오징어나 버섯을 넣어도 맛있어요.'). 해당 없으면 빈 문자열."
                     ),
                 },
                 "want_another": {
@@ -154,9 +162,14 @@ def start_chat_job(payload: schemas.RecipeChatRequest, user: models.User = Depen
                             reply=resp.reply, missing_dish=resp.missing_dish)
                 ext = search_and_save(db2, resp.missing_dish, another=resp.find_another, user_id=user_id,
                                       should_stop=stop_check)
+                ext_message = ext.message
+                if ext.found:  # 찾아온 레시피에 내 못 먹는 재료가 있으면 경고 + 바꿔 만드는 팁
+                    warning = avoid_warning(db2, user_id, ext.recipes)
+                    if warning:
+                        ext_message += " " + warning + (f" {resp.avoid_tip}" if resp.avoid_tip else "")
                 result.update(
                     missing_dish=resp.missing_dish, query=resp.missing_dish,
-                    found=ext.found, source=ext.source, message=ext.message,
+                    found=ext.found, source=ext.source, message=ext_message,
                     recipe_ids=[r.id for r in ext.recipes],
                 )
             return result
@@ -180,6 +193,7 @@ def answer_chat(db: Session, message: str, history: list, user_id: int | None = 
     # 레시피가 하나도 없어도 AI에게 물어봄 -> 특정 요리를 물었으면 외부에서 찾아올 수 있게
 
     pantry_names = sorted({p.ingredient.name for p in user_pantry(db, user_id)}) if user_id else []
+    matchers = avoid.load_matchers(db, user_id)  # 내 정보 탭의 못 먹는 재료
 
     system_prompt = (
         "너는 레시피 추천 도우미다. 아래 [레시피 목록]에서만 골라서 select_recipes 함수를 호출해 답하라.\n"
@@ -199,8 +213,13 @@ def answer_chat(db: Session, message: str, history: list, user_id: int | None = 
         "- 사용자가 '~말고', '~빼고', '~아니고'라고 한 요리는 다시 고르지 마라.\n"
         "- 사용자가 같은 요리의 다른 레시피를 원하면 want_another를 true로 하고, "
         "requested_dish에 그 요리 이름을 넣어라 (생략했으면 앞 대화의 요리).\n"
-        "- reply는 친근한 한국어로 짧게 써라.\n\n"
+        "- reply는 친근한 한국어로 짧게 써라.\n"
+        "- [못 먹는 재료]의 '알레르기' 재료(묶음이면 예시 재료 포함)가 들어간 레시피는 고르지 마라. "
+        "'안 좋아함' 재료가 들어간 레시피는 되도록 피하고, 골라야 하면 뒤쪽에 둬라.\n"
+        "- 사용자가 못 먹는 재료가 흔히 들어가는 요리를 직접 물었으면, 그 요리는 그대로 찾되 avoid_tip에 "
+        "빼거나 바꿔 만드는 방법을 적어라. 알레르기는 생명과 관련될 수 있으니 '괜찮다'고 단정하지 마라.\n\n"
         f"[내 냉장고 재료]\n{', '.join(pantry_names) if pantry_names else '없음'}\n\n"
+        f"[못 먹는 재료]\n{avoid.prompt_text(matchers)}\n\n"
         f"[레시피 목록]\n{_build_catalog(recipes) or '(아직 없음)'}"
     )
 
@@ -221,7 +240,20 @@ def answer_chat(db: Session, message: str, history: list, user_id: int | None = 
         if rid in by_id and rid not in seen:
             seen.add(rid)
             selected.append(by_id[rid])
+
+    # AI가 놓쳐도 코드가 한 번 더 확인: 알레르기 재료가 확실히 든 레시피는 빼고, 걸리는 게 있는 레시피는 뒤로
+    removed = 0
+    if matchers:
+        checked = []
+        for r in selected:
+            hits = avoid.recipe_hits(matchers, r)
+            if avoid.is_blocked(hits):
+                removed += 1
+            else:
+                checked.append((bool(hits), r))
+        selected = [r for _, r in sorted(checked, key=lambda x: x[0])]
     selected = selected[:MAX_RESULTS]
+    avoid_tip = (args.get("avoid_tip") or "").strip()
 
     # 특정 요리를 물었으면: 이름이 '정확히 같은' 레시피만 인정 -> 없으면 외부 검색
     # (AI가 완자김치찌개를 골라 줬어도 '김치찌개'를 물었으면 기본 김치찌개를 찾으러 감)
@@ -246,13 +278,22 @@ def answer_chat(db: Session, message: str, history: list, user_id: int | None = 
     if requested:
         exact, similar = split_by_name(db, requested)
         if exact:
-            return schemas.RecipeChatResponse(reply=f"'{requested}' 레시피를 찾았어요!", recipes=exact[:MAX_RESULTS])
+            # 이름으로 직접 물은 요리는 알레르기 재료가 있어도 보여주고, 경고 + 바꿔 만드는 팁을 붙임
+            exact = exact[:MAX_RESULTS]
+            reply = f"'{requested}' 레시피를 찾았어요!"
+            warning = avoid.warning_text([h for r in exact for h in avoid.recipe_hits(matchers, r)])
+            if warning:
+                reply += f" {warning}" + (f" {avoid_tip}" if avoid_tip else "")
+            return schemas.RecipeChatResponse(reply=reply, recipes=exact)
         reply = f"저장된 레시피 중에 '{requested}'가 없어요."
         if similar:
             reply += f" (비슷한 레시피: {', '.join(r.name for r in similar[:3])})"
-        return schemas.RecipeChatResponse(reply=reply, recipes=[], missing_dish=requested)
+        return schemas.RecipeChatResponse(reply=reply, recipes=[], missing_dish=requested, avoid_tip=avoid_tip or None)
 
-    return schemas.RecipeChatResponse(reply=args.get("reply", ""), recipes=selected)
+    reply = args.get("reply", "")
+    if removed:
+        reply += f" (알레르기 재료가 든 레시피 {removed}개는 뺐어요.)"
+    return schemas.RecipeChatResponse(reply=reply, recipes=selected)
 
 
 def _ask_ai(messages: list) -> dict | None:

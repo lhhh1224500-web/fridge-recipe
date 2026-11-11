@@ -17,6 +17,25 @@ class User(Base):
     password_hash = Column(String(200), nullable=False)  # 비밀번호는 그대로 저장하지 않고 해시만 저장
     nickname = Column(String(30), nullable=False)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    # 관리자가 임시 비밀번호로 바꿔 준 상태 -> 로그인하면 새 비밀번호부터 정해야 함
+    must_change_password = Column(Boolean, nullable=False, default=False, server_default="0")
+    # 비밀번호를 바꾸거나 초기화하면 1씩 올림 -> 다른 기기에 남은 로그인(세션)은 자동으로 풀림
+    session_version = Column(Integer, nullable=False, default=0, server_default="0")
+
+
+class UserAvoid(Base):
+    """
+    사용자별 못 먹는 재료 (본인만 볼 수 있는 건강 정보, 회원 탈퇴하면 같이 지움)
+    term: 등록한 이름 그대로 ('새우', '갑각류', '오이' ...) -> 묶음/비슷한 이름은 avoid.py가 펼쳐서 확인
+    level: "allergy" 알레르기(추천에서 뺌, 빨간 경고) / "dislike" 안 좋아함(추천 순위 뒤로, 회색 표시)
+    """
+    __tablename__ = "user_avoids"
+    __table_args__ = (UniqueConstraint("user_id", "term", name="uq_user_avoid"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    term = Column(String(30), nullable=False)
+    level = Column(String(10), nullable=False, default="allergy")
 
 
 class UserStaple(Base):

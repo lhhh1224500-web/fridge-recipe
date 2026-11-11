@@ -247,24 +247,30 @@ document.getElementById("recommend-btn")?.addEventListener("click", async () => 
     }
 
     const matches = await res.json();
+    // 알레르기 재료가 확실히 들어 있어서 추천에서 뺀 레시피 수 (내 정보 탭의 못 먹는 재료)
+    const excluded = Number(res.headers.get("X-Avoid-Excluded") || 0);
+    const excludedHtml = excluded
+        ? `<p class="hint avoid-excluded">🚫 알레르기 재료가 든 레시피 ${excluded}개는 추천에서 뺐어요. <a href="/me#avoids">못 먹는 재료 보기</a></p>`
+        : "";
 
     if (matches.length === 0) {
-        container.innerHTML = `<p class="hint">추천할 만한 레시피가 없어요.</p>`;
+        container.innerHTML = `<p class="hint">추천할 만한 레시피가 없어요.</p>${excludedHtml}`;
         return;
     }
 
-    matches.forEach((m) => {
+    // 레시피 이름/재료 이름은 escapeHtml로 (HTML이 섞여 있어도 안전하게)
+    container.innerHTML = excludedHtml + matches.map((m) => {
         const missingHtml = m.missing_ingredients.length
-            ? `<p class="missing">부족한 재료: ${m.missing_ingredients.join(", ")}</p>`
+            ? `<p class="missing">부족한 재료: ${escapeHtml(m.missing_ingredients.join(", "))}</p>`
             : `<p class="ok">모든 재료를 가지고 있어요!</p>`;
-        container.innerHTML += `
+        return `
             <div class="recipe-item" data-recipe-id="${m.recipe.id}" onclick="showRecipeDetail(${m.recipe.id})">
-                <h3>${m.recipe.name}</h3>
+                <h3>${escapeHtml(m.recipe.name)}</h3>
                 <p>매칭: ${m.matched_count} / ${m.total_count}</p>
                 ${missingHtml}
             </div>
         `;
-    });
+    }).join("");
 });
 
 // ---------------------------------------------------------------------------
@@ -393,6 +399,7 @@ async function showRecipeDetail(recipeId) {
             ${recipe.image_url ? `<img src="${recipe.image_url}" class="modal-image" alt="${recipe.name}">` : ""}
             <h2>${recipe.name} ${recipe.cuisine ? `<span class="modal-cuisine">${recipe.cuisine}</span>` : ""}</h2>
             ${recipe.summary ? `<p class="recipe-summary">${escapeHtml(recipe.summary)}</p>` : ""}
+            <div data-avoid-detail="${recipe.id}"></div>
             ${renderSourceHtml(recipe)}
             <h3>필요한 재료</h3>
             <p class="modal-ingredients">${ingredientsHtml || "정보 없음"}</p>

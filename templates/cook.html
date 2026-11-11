@@ -16,6 +16,9 @@
     <h1 class="cook-title">{{ recipe.name }}</h1>
     {% if recipe.cuisine %}<span class="cook-cuisine">{{ recipe.cuisine }}</span>{% endif %}
 
+    <!-- 내 못 먹는 재료가 있으면 경고 (avoid-badges.js가 채움, 로그인했을 때만) -->
+    <div data-avoid-detail="{{ recipe.id }}"></div>
+
     <!-- 몇 인분 만들지 고르기 (레시피의 원래 인분을 알 때만 보여줌) -->
     {% if recipe.servings and recipe.servings > 0 %}
     <div class="servings-box" id="servings-box" data-base="{{ recipe.servings }}" data-recipe="{{ recipe.id }}">

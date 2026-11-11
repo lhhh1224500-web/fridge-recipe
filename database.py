@@ -53,12 +53,16 @@ def add_missing_columns() -> set[str]:
     그래서 나중에 추가한 칸은 여기서 직접 넣어줌. (기존 app.db를 지우지 않아도 됨)
     반환: 이번에 새로 추가한 칸 이름들 (예: {"ingredients.is_staple"})
     """
+    false_default = "0" if IS_SQLITE else "false"  # SQLite는 0/1, PostgreSQL은 false/true
     new_columns = {
         # 표 이름: [(칸 이름, SQL 타입), ...]
+        "users": [
+            ("must_change_password", "BOOLEAN NOT NULL DEFAULT " + false_default),
+            ("session_version", "INTEGER NOT NULL DEFAULT 0"),
+        ],
         "ingredients": [
             ("category", "VARCHAR(30)"),
-            # SQLite는 0/1, PostgreSQL은 false/true로 기본값을 씀
-            ("is_staple", "BOOLEAN NOT NULL DEFAULT " + ("0" if IS_SQLITE else "false")),
+            ("is_staple", "BOOLEAN NOT NULL DEFAULT " + false_default),
         ],
         "pantry_items": [
             ("added_on", "DATE"),

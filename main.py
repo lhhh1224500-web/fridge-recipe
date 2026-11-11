@@ -16,7 +16,7 @@ import logging
 from datetime import date
 
 from fastapi import FastAPI, Request, Depends, HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from fastapi.templating import Jinja2Templates
@@ -31,9 +31,9 @@ from categories import (
     group_pantry_items,
     seed_default_staples,
 )
-from routers import ingredients, recipes, chat, recipe_chat
+from routers import ingredients, recipes, chat, recipe_chat, account
 import auth
-from auth import get_optional_user
+from auth import get_optional_user, password_change_gate, PasswordChangeRequired
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,20 @@ if _is_new_db or "ingredients.is_staple" in _added_columns:
     with SessionLocal() as _db:
         seed_default_staples(_db)
 
-app = FastAPI(title="1인 가구 냉장고 레시피 추천")
+# password_change_gate: 임시 비밀번호로 로그인한 사람은 새 비밀번호를 정하기 전까지 다른 곳에 못 감
+app = FastAPI(title="1인 가구 냉장고 레시피 추천", dependencies=[Depends(password_change_gate)])
+
+
+@app.exception_handler(PasswordChangeRequired)
+def _password_change_required(request: Request, exc: PasswordChangeRequired):
+    """화면을 열려고 하면 비밀번호 변경 화면으로, API면 403"""
+    if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse("/me/password", status_code=303)
+    return JSONResponse(
+        status_code=403,
+        content={"detail": "임시 비밀번호로 로그인했어요. '내 정보'에서 새 비밀번호를 먼저 정해 주세요."},
+    )
+
 
 # 로그인 상태를 서명된 쿠키에 저장. SECRET_KEY가 없으면 서버를 켤 때마다 새로 만들어서
 # 서버를 다시 켜면 모두 로그아웃됨 -> 배포 서버에서는 .env/Render에 SECRET_KEY를 꼭 넣기
@@ -73,6 +86,7 @@ app.include_router(recipes.router)
 app.include_router(chat.router)
 app.include_router(recipe_chat.router)
 app.include_router(auth.router)
+app.include_router(account.router)
 
 
 def _load_recipe_or_404(db: Session, recipe_id: int) -> models.Recipe:

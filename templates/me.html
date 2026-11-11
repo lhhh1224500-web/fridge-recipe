@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}{{ "새 비밀번호 정하기" if force_password else "내 정보" }}{% endblock %}
+{% block content %}
+{% if force_password %}
+<!-- 관리자가 임시 비밀번호로 초기화한 뒤 처음 로그인: 새 비밀번호를 정하기 전까지 다른 화면에 못 감 -->
+<h1>새 비밀번호 정하기</h1>
+<section class="card">
+    <p class="me-notice">🔑 임시 비밀번호로 로그인했어요. 앱을 쓰려면 새 비밀번호를 먼저 정해 주세요.</p>
+    <form class="auth-form me-form" id="password-form" data-after="/">
+        <input type="text" name="username" value="{{ me.username }}" autocomplete="username" hidden>
+        <label class="field">
+            <span>임시 비밀번호</span>
+            <input type="password" name="current_password" required autocomplete="current-password">
+        </label>
+        <label class="field">
+            <span>새 비밀번호 ({{ password_min }}자 이상)</span>
+            <input type="password" name="new_password" required minlength="{{ password_min }}" autocomplete="new-password">
+        </label>
+        <label class="field">
+            <span>새 비밀번호 확인</span>
+            <input type="password" name="new_password2" required minlength="{{ password_min }}" autocomplete="new-password">
+        </label>
+        <button type="submit" class="auth-submit">새 비밀번호로 바꾸기</button>
+        <p class="me-msg" role="status"></p>
+    </form>
+</section>
+{% else %}
+<h1>내 정보</h1>
+
+<!-- 기본 정보 -->
+<section class="card">
+    <h2>👤 기본 정보</h2>
+    <dl class="me-info">
+        <div><dt>아이디</dt><dd>{{ me.username }} <small>(바꿀 수 없어요)</small></dd></div>
+        <div><dt>가입일</dt><dd>{{ me.created_at.strftime("%Y.%m.%d") if me.created_at else "-" }}</dd></div>
+        {% if admin %}<div><dt>권한</dt><dd>관리자</dd></div>{% endif %}
+    </dl>
+    <form class="me-inline-form" id="nickname-form">
+        <label class="field">
+            <span>닉네임</span>
+            <input type="text" name="nickname" value="{{ me.nickname }}" required maxlength="20">
+        </label>
+        <button type="submit">저장</button>
+        <p class="me-msg" role="status"></p>
+    </form>
+</section>
+
+<!-- 비밀번호 변경 -->
+<section class="card" id="password">
+    <h2>🔒 비밀번호 변경</h2>
+    <p class="hint">바꾸면 다른 기기에서는 로그아웃돼요.</p>
+    <form class="auth-form me-form" id="password-form">
+        <input type="text" name="username" value="{{ me.username }}" autocomplete="username" hidden>
+        <label class="field">
+            <span>현재 비밀번호</span>
+            <input type="password" name="current_password" required autocomplete="current-password">
+        </label>
+        <label class="field">
+            <span>새 비밀번호 ({{ password_min }}자 이상)</span>
+            <input type="password" name="new_password" required minlength="{{ password_min }}" autocomplete="new-password">
+        </label>
+        <label class="field">
+            <span>새 비밀번호 확인</span>
+            <input type="password" name="new_password2" required minlength="{{ password_min }}" autocomplete="new-password">
+        </label>
+        <button type="submit" class="auth-submit">비밀번호 바꾸기</button>
+        <p class="me-msg" role="status"></p>
+    </form>
+</section>
+
+<!-- 못 먹는 재료 -->
+<section class="card" id="avoids">
+    <h2>🚫 못 먹는 재료</h2>
+    <p class="hint">등록하면 레시피에 경고를 띄우고, 추천과 AI 채팅에서 걸러 드려요. 나만 볼 수 있어요.</p>
+
+    <form class="avoid-form" id="avoid-form">
+        <input type="text" name="term" id="avoid-term" placeholder="예: 새우, 땅콩, 오이" maxlength="20" required autocomplete="off">
+        <div class="avoid-level" role="radiogroup" aria-label="얼마나 피해야 하나요?">
+            <label><input type="radio" name="level" value="allergy" checked><span>🚫 알레르기</span></label>
+            <label><input type="radio" name="level" value="dislike"><span>🙅 안 좋아함</span></label>
+        </div>
+        <button type="submit">추가</button>
+    </form>
+    <p class="me-msg" id="avoid-msg" role="status"></p>
+
+    <p class="avoid-quick-title">자주 있는 알레르기 (누르면 알레르기로 추가)</p>
+    <div class="avoid-quick" id="avoid-quick">
+        {% for term in ["계란", "우유", "밀", "대두", "땅콩", "견과류", "갑각류", "새우", "게", "조개류", "생선", "오징어", "메밀", "복숭아", "토마토", "돼지고기", "소고기", "닭고기"] %}
+        <button type="button" class="avoid-chip-add" data-term="{{ term }}">+ {{ term }}</button>
+        {% endfor %}
+    </div>
+
+    <ul class="avoid-list" id="avoid-list"></ul>
+
+    <div class="avoid-legend">
+        <p><b class="lv-allergy">🚫 알레르기</b> 추천에서 빼고, 레시피에 빨간 경고를 띄워요.</p>
+        <p><b class="lv-dislike">🙅 안 좋아함</b> 추천 순위를 뒤로 미루고, 회색으로 알려줘요.</p>
+        <p>'갑각류', '유제품'처럼 묶음 이름도 돼요. '새우'를 등록하면 칵테일새우, 새우젓도 같이 확인해요.</p>
+    </div>
+    <p class="avoid-disclaimer">⚠️ 레시피의 재료 목록을 기준으로 확인한 참고용이에요. 굴소스 안의 굴, 시판 소스 안의 밀처럼 재료 목록에 안 보이는 성분은 '확인 필요'로만 알려 드릴 수 있어요. 가공식품은 포장의 알레르기 표시를 꼭 확인해 주세요.</p>
+</section>
+
+<!-- 내가 찾아온 레시피 -->
+<section class="card" id="my-recipes">
+    <h2>📝 내가 찾아온 레시피</h2>
+    <p class="hint">인터넷에서 찾아와 저장한 레시피예요. 같은 요리는 3개까지 저장돼서, 필요 없는 건 지워 주세요.</p>
+    <ul class="my-recipe-list" id="my-recipe-list"><li class="hint">불러오는 중...</li></ul>
+</section>
+
+{% if admin %}
+<!-- 관리자 -->
+<section class="card" id="admin">
+    <h2>🛠 관리자</h2>
+    <p class="hint" id="admin-stats">현황 불러오는 중...</p>
+    <h3 class="me-subtitle">비밀번호 초기화</h3>
+    <p class="hint">비밀번호를 잊은 회원의 아이디를 넣으면 임시 비밀번호를 만들어요. 그 사람은 다음 로그인 때 새 비밀번호를 정해야 해요.</p>
+    <form class="me-inline-form" id="reset-form">
+        <label class="field">
+            <span>회원 아이디</span>
+            <input type="text" name="username" required autocapitalize="none" spellcheck="false" autocomplete="off">
+        </label>
+        <button type="submit">초기화</button>
+        <p class="me-msg" role="status"></p>
+    </form>
+    <div class="temp-password" id="temp-password" hidden>
+        <p><span id="temp-who"></span>의 임시 비밀번호</p>
+        <div class="temp-password-row">
+            <code id="temp-value"></code>
+            <button type="button" id="temp-copy">복사</button>
+        </div>
+        <small>이 화면을 벗어나면 다시 볼 수 없어요. 본인에게 직접 알려 주세요.</small>
+    </div>
+</section>
+{% endif %}
+
+<!-- 계정 -->
+<section class="card">
+    <h2>⚙️ 계정</h2>
+    <form method="post" action="/auth/logout" class="logout-form me-logout" data-clear-local>
+        <button type="submit" class="me-secondary-btn">로그아웃</button>
+    </form>
+    <details class="me-danger">
+        <summary>회원 탈퇴</summary>
+        <p class="hint">탈퇴하면 내 냉장고, 항상 있는 재료, 못 먹는 재료가 바로 지워지고 되돌릴 수 없어요.
+            내가 찾아온 레시피는 다른 사람도 쓰고 있어서 남아요.</p>
+        <form class="auth-form me-form" id="delete-form">
+            <label class="field">
+                <span>비밀번호 확인</span>
+                <input type="password" name="password" required autocomplete="current-password">
+            </label>
+            <button type="submit" class="me-danger-btn">탈퇴하기</button>
+            <p class="me-msg" role="status"></p>
+        </form>
+    </details>
+</section>
+{% endif %}
+
+{% if force_password %}
+<form method="post" action="/auth/logout" class="logout-form me-logout" data-clear-local>
+    <button type="submit" class="me-secondary-btn">로그아웃</button>
+</form>
+{% endif %}
+
+<script src="/static/me.js?v=1"></script>
+{% endblock %}

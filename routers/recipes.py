@@ -3,7 +3,7 @@ import json
 import logging
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import select
 from pydantic import BaseModel
@@ -17,6 +17,7 @@ from routers.ingredients import get_or_create_ingredient, user_pantry, user_stap
 from auth import require_user, get_optional_user, is_admin
 import recipe_fetcher
 import jobs
+import avoid
 
 logger = logging.getLogger(__name__)
 
@@ -291,6 +292,20 @@ def job_out(db: Session, job: dict) -> schemas.FetchJobOut:
     )
 
 
+def avoid_warning(db: Session, user_id: int | None, recipes: list) -> str:
+    """
+    찾은 레시피에 내 못 먹는 재료가 있으면 결과 문구 뒤에 붙일 경고 (없으면 빈 문자열)
+    recipes: 검색 결과의 레시피 (화면용 형태여도 됨 -> 번호로 DB에서 다시 읽음)
+    """
+    matchers = avoid.load_matchers(db, user_id)
+    ids = [r.id for r in recipes]
+    if not matchers or not ids:
+        return ""
+    rows = db.execute(_recipe_query(db).where(models.Recipe.id.in_(ids))).scalars().all()
+    hits = [h for r in rows for h in avoid.recipe_hits(matchers, r)]
+    return avoid.warning_text(hits)
+
+
 def search_job_work(job_id: str, name: str, another: bool = False, user_id: int | None = None):
     """작업 스레드에서 실행: 외부에서 찾아서 저장하고 결과를 돌려줌 ('그만 찾기'를 누르면 저장하지 않음)"""
     def work():
@@ -298,10 +313,15 @@ def search_job_work(job_id: str, name: str, another: bool = False, user_id: int 
         try:
             result = search_and_save(db, name, another=another, user_id=user_id,
                                      should_stop=lambda: jobs.is_cancelled(job_id))
+            message = result.message
+            if result.found:
+                warning = avoid_warning(db, user_id, result.recipes)
+                if warning:
+                    message += " " + warning
             return {
                 "found": result.found,
                 "source": result.source,
-                "message": result.message,
+                "message": message,
                 "recipe_ids": [r.id for r in result.recipes],
             }
         finally:
@@ -376,6 +396,7 @@ def delete_recipe(recipe_id: int, user: models.User = Depends(require_user), db:
 
 @router.get("/", response_model=list[schemas.RecipeMatchOut])
 def recommend_recipes(
+    response: Response,
     min_match: int = Query(1, description="최소 몇 개 이상 재료가 매칭되어야 하는지"),
     user: models.User = Depends(require_user),
     db: Session = Depends(get_db),
@@ -385,6 +406,9 @@ def recommend_recipes(
     - '항상 있는 재료'(소금, 간장 ...)는 있는 재료로도, 부족한 재료로도 세지 않음
     - 유통기한이 임박한(0~3일) 재료를 쓰는 레시피를 더 위로 올림
       (점수 = 맞는 재료 수 + 임박 재료 수, 같으면 부족한 재료가 적은 순)
+    - 내 못 먹는 재료 (내 정보 탭)
+      · 알레르기 재료가 확실히 들어 있으면 추천에서 뺌 (뺀 개수는 X-Avoid-Excluded 헤더로 알려줌)
+      · 알레르기 성분이 있을 수 있거나(간장의 밀 등) 안 좋아하는 재료가 있으면 맨 뒤로
     """
     today = date.today()
 
@@ -403,6 +427,8 @@ def recommend_recipes(
         )
 
     staple_names = {i.name for i in user_staples(db, user.id)}
+    matchers = avoid.load_matchers(db, user.id)
+    excluded = 0
 
     recipes = db.execute(_recipe_query(db)).scalars().all()
 
@@ -417,6 +443,10 @@ def recommend_recipes(
         expiring = [n for n in matched if is_expiring_soon(pantry_expiry[n], today)]
 
         if len(matched) >= min_match:
+            hits = avoid.recipe_hits(matchers, recipe)
+            if avoid.is_blocked(hits):
+                excluded += 1
+                continue
             results.append(
                 schemas.RecipeMatchOut(
                     recipe=recipe,
@@ -424,15 +454,18 @@ def recommend_recipes(
                     total_count=len(counted),
                     missing_ingredients=missing,
                     expiring_ingredients=expiring,
+                    avoid_hits=hits,
                 )
             )
 
     results.sort(
         key=lambda r: (
+            bool(r.avoid_hits),  # 못 먹는 재료가 있을 수 있는 레시피는 맨 뒤로
             -(r.matched_count + len(r.expiring_ingredients)),
             len(r.missing_ingredients),
         )
     )
+    response.headers["X-Avoid-Excluded"] = str(excluded)
     return results
 
 

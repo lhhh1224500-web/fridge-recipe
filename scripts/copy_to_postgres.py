@@ -27,7 +27,7 @@ SOURCE_URL = "sqlite:///./data/app.db"
 # 레시피와 재료 (모두가 같이 쓰는 데이터)
 SHARED_TABLES = ["ingredients", "ingredient_aliases", "recipes", "recipe_ingredients"]
 # 회원과 개인 데이터 (--with-users 일 때만)
-USER_TABLES = ["users", "user_staples", "pantry_items"]
+USER_TABLES = ["users", "user_staples", "user_avoids", "pantry_items"]
 
 
 def to_psycopg_url(url: str) -> str:

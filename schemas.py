@@ -1,5 +1,5 @@
-from datetime import date
-from typing import Optional, List
+from datetime import date, datetime
+from typing import Optional, List, Dict
 from pydantic import BaseModel
 
 
@@ -125,12 +125,21 @@ class FetchJobOut(BaseModel):
     recipes: List[RecipeOut] = []
 
 
+class AvoidHit(BaseModel):
+    """레시피에 들어 있는 내 못 먹는 재료 하나"""
+    term: str          # 내가 등록한 이름 ('갑각류')
+    level: str         # "allergy" 알레르기 / "dislike" 안 좋아함
+    ingredient: str    # 레시피의 재료 이름 ('칵테일새우')
+    certain: bool      # True: 확실히 들어 있음 / False: 들어 있을 수 있음 (간장의 밀 등)
+
+
 class RecipeMatchOut(BaseModel):
     recipe: RecipeOut
     matched_count: int
     total_count: int
     missing_ingredients: List[str]
     expiring_ingredients: List[str] = []  # 이 레시피에 쓰이는 재료 중 유통기한 임박(0~3일)한 것
+    avoid_hits: List[AvoidHit] = []       # 내 못 먹는 재료 (알레르기가 확실하면 추천에서 빠짐)
 
 
 # ---------- Chat ----------
@@ -161,3 +170,62 @@ class RecipeChatResponse(BaseModel):
     missing_dish: Optional[str] = None
     # True면 '이미 있는 레시피 말고 다른 레시피'를 찾아야 함 ("다른 김치찌개 레시피 알려줘")
     find_another: bool = False
+    # 못 먹는 재료가 흔히 들어가는 요리를 물었을 때 AI가 주는 '빼거나 바꿔 만드는 법' 한 문장
+    avoid_tip: Optional[str] = None
+
+
+# ---------- 내 정보 ----------
+class MeOut(BaseModel):
+    username: str
+    nickname: str
+    created_at: Optional[datetime] = None
+    is_admin: bool = False
+    must_change_password: bool = False
+
+
+class NicknameIn(BaseModel):
+    nickname: str
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str
+    new_password: str
+    new_password2: str
+
+
+class DeleteAccountIn(BaseModel):
+    password: str
+
+
+class AvoidIn(BaseModel):
+    term: str
+    level: str = "allergy"  # "allergy" / "dislike"
+
+
+class AvoidOut(BaseModel):
+    id: int
+    term: str
+    level: str
+    group: Optional[str] = None   # 묶음이면 이름 ('갑각류(새우·게)')
+    covers: List[str] = []        # 묶음이 포함하는 재료 (새우, 게, 랍스터 ...)
+    maybe: List[str] = []         # 들어 있을 수 있어서 '확인 필요'로 알려주는 재료 (액젓, 맛살 ...)
+
+
+class AvoidCheckIn(BaseModel):
+    recipe_ids: List[int]
+
+
+class AvoidCheckOut(BaseModel):
+    has_avoids: bool                     # 못 먹는 재료를 하나라도 등록했는지
+    disclaimer: str
+    hits: Dict[int, List[AvoidHit]] = {}  # 레시피 번호 -> 걸린 재료
+
+
+class ResetPasswordIn(BaseModel):
+    username: str
+
+
+class TempPasswordOut(BaseModel):
+    username: str
+    nickname: str
+    temp_password: str  # 화면에 한 번만 보여줌 (DB에는 해시만)

@@ -7,6 +7,10 @@
     require_user      : 로그인 필수 API에 Depends(require_user)
     get_optional_user : 로그인 안 해도 되는 곳에서 로그인한 사람이 누군지 알고 싶을 때
     is_admin          : 관리자인지 (.env의 ADMIN_USERNAMES에 적힌 아이디)
+    login_session     : 로그인 상태를 세션에 넣음 (비밀번호를 바꾼 뒤에도 씀)
+- 임시 비밀번호로 로그인하면(관리자가 초기화) 새 비밀번호를 정하기 전까지 다른 화면/기능을 못 씀
+  -> main.py가 모든 경로에 password_change_gate를 걸어 둠
+- 비밀번호를 바꾸거나 초기화하면 users.session_version이 올라가서 다른 기기의 로그인은 풀림
 """
 import os
 import re
@@ -67,8 +71,19 @@ def is_admin(user: models.User | None) -> bool:
 
 
 def _session_info(user: models.User) -> dict:
-    """세션 쿠키에 넣을 정보 (화면 위쪽 닉네임 표시, 삭제 버튼 표시에 씀)"""
-    return {"id": user.id, "username": user.username, "nickname": user.nickname, "is_admin": is_admin(user)}
+    """
+    세션 쿠키에 넣을 정보 (화면 위쪽 닉네임 표시, 삭제 버튼 표시에 씀)
+    sv: 로그인할 때의 session_version (비밀번호가 바뀌면 달라져서 로그인이 풀림)
+    must_change: 임시 비밀번호로 로그인함 -> 새 비밀번호부터 정해야 함
+    """
+    return {
+        "id": user.id, "username": user.username, "nickname": user.nickname, "is_admin": is_admin(user),
+        "sv": user.session_version or 0, "must_change": bool(user.must_change_password),
+    }
+
+
+def login_session(request: Request, user: models.User):
+    request.session["user"] = _session_info(user)
 
 
 def get_optional_user(request: Request, db: Session = Depends(get_db)) -> models.User | None:
@@ -80,6 +95,11 @@ def get_optional_user(request: Request, db: Session = Depends(get_db)) -> models
     user = db.get(models.User, user_id)
     if user is None:  # 계정이 지워졌거나 DB가 바뀜 -> 로그아웃 처리
         request.session.pop("user", None)
+        return None
+    if info.get("sv", 0) != (user.session_version or 0):
+        # 다른 기기에서 비밀번호를 바꿨거나 관리자가 초기화함 -> 이 기기는 다시 로그인
+        request.session.pop("user", None)
+        return None
     return user
 
 
@@ -88,6 +108,24 @@ def require_user(user: models.User | None = Depends(get_optional_user)) -> model
     if user is None:
         raise HTTPException(status_code=401, detail="로그인이 필요해요.")
     return user
+
+
+# ---------------------------------------------------------------------------
+# 임시 비밀번호로 로그인한 사람은 새 비밀번호를 정하기 전까지 다른 곳에 못 감
+# ---------------------------------------------------------------------------
+class PasswordChangeRequired(Exception):
+    """main.py의 예외 처리기가 화면이면 /me/password 로 보내고, API면 403으로 답함"""
+
+
+# 새 비밀번호를 정하기 전에도 갈 수 있는 곳
+_ALLOWED_WHILE_TEMP = ("/me/password", "/auth/logout", "/auth/me", "/login", "/signup", "/health")
+
+
+def password_change_gate(request: Request):
+    """모든 경로에 걸어 두는 검사 (세션만 보고 판단해서 DB를 읽지 않음)"""
+    info = request.session.get("user") or {}
+    if info.get("must_change") and not request.url.path.startswith(_ALLOWED_WHILE_TEMP):
+        raise PasswordChangeRequired()
 
 
 def _safe_next(next_url: str | None) -> str:
@@ -160,7 +198,9 @@ def login(
     if user is None or not verify_password(password, user.password_hash):
         return _auth_page(request, "login", _safe_next(next), "아이디 또는 비밀번호가 맞지 않아요.",
                           {"username": username}, status=400)
-    request.session["user"] = _session_info(user)
+    login_session(request, user)
+    if user.must_change_password:  # 임시 비밀번호로 로그인 -> 새 비밀번호부터
+        return RedirectResponse("/me/password", status_code=303)
     return RedirectResponse(_safe_next(next), status_code=303)
 
 
@@ -203,7 +243,7 @@ def signup(
         _give_old_data_to_first_user(db, user)
         logger.info(f"첫 가입자 '{username}'에게 로그인 전 냉장고 데이터를 옮겼어요.")
 
-    request.session["user"] = _session_info(user)
+    login_session(request, user)
     return RedirectResponse(_safe_next(next), status_code=303)
 
 
