@@ -49,7 +49,7 @@ if _is_new_db or "ingredients.is_staple" in _added_columns:
         seed_default_staples(_db)
 
 # password_change_gate: 임시 비밀번호로 로그인한 사람은 새 비밀번호를 정하기 전까지 다른 곳에 못 감
-app = FastAPI(title="1인 가구 냉장고 레시피 추천", dependencies=[Depends(password_change_gate)])
+app = FastAPI(title="한끼곳간 - 1인 가구 냉장고 레시피 추천", dependencies=[Depends(password_change_gate)])
 
 
 @app.exception_handler(PasswordChangeRequired)

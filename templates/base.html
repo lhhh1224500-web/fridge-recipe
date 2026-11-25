@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <!-- 휴대폰 브라우저 위쪽 주소창 색도 배경과 맞춤 -->
     <meta name="theme-color" content="#131211">
-    <title>{% block title %}냉장고 레시피{% endblock %}</title>
+    <title>{% block title %}한끼곳간{% endblock %}</title>
     <link rel="stylesheet" href="/static/style.css?v=17">
     <script>
         // 지금 로그인한 사람 (로그인 안 했으면 null) -> 화면 스크립트가 버튼을 보여줄지 정할 때 씀
@@ -21,7 +21,7 @@
     {% set path = request.url.path %}
 
     <header class="topbar">
-        <a href="/" class="logo">🥕 냉장고 파먹기</a>
+        <a href="/" class="logo">한끼곳간</a>
         <div class="topbar-user">
             {% if session_user %}
             <a href="/me" class="topbar-name">{{ session_user.nickname }}님</a>
